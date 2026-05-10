@@ -130,9 +130,21 @@ export class GameState {
     const dtMs = dt * 1000;
     for (const p of this.players) {
       if (p.eliminated) continue;
-      if (p.paddleClass === 'blue')   this._tickBlue(p, dtMs);
-      else if (p.paddleClass === 'red')  this._tickRed(p, dtMs);
-      // purple: aura applied per-ball in _tickBalls
+      if (p.paddleClass === 'blue')        this._tickBlue(p, dtMs);
+      else if (p.paddleClass === 'red')    this._tickRed(p, dtMs);
+      else if (p.paddleClass === 'purple') this._tickPurple(p, dtMs);
+    }
+  }
+
+  _tickPurple(p, dtMs) {
+    const cls = CLASSES.purple;
+    if (p.mb1 && p.abilityTimer > 0) {
+      p.abilityActive = true;
+      p.abilityTimer = Math.max(0, p.abilityTimer - dtMs);
+      if (p.abilityTimer === 0) p.abilityActive = false;
+    } else {
+      p.abilityActive = false;
+      p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
     }
   }
 
@@ -254,7 +266,7 @@ export class GameState {
         const ay = R * Math.cos(p.paddleHalfWidth) * Math.sin(p.paddleAngle);
         const dx = ball.x - ax, dy = ball.y - ay;
         if (dx * dx + dy * dy > cls.auraRadius * cls.auraRadius) continue;
-        if (p.mb1) {
+        if (p.mb1 && p.abilityActive) {
           ball.speedMod = cls.speedupMod;
         } else {
           inSlowZone = true;

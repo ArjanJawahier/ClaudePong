@@ -1,4 +1,5 @@
 // Dev config — edit freely. Active only in dev (server: NODE_ENV !== 'production', client: import.meta.env.DEV).
+export const DEV_SERVER_PORT = 3002;
 
 // Auto-fills the join screen so you don't retype on every refresh.
 export const DEV_PLAYER = {

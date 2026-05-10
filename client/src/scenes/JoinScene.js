@@ -84,17 +84,30 @@ export class JoinScene extends Phaser.Scene {
 
   _createNameInput(cx, y) {
     this.nameValue = '';
-    this.add.rectangle(cx, y, 282, 42, 0x444444);
+    this.activeInput = 'name';
+    this.nameBorder = this.add.rectangle(cx, y, 282, 42, 0x00ffcc);
     this.add.rectangle(cx, y, 280, 40, 0x111111);
     this.nameText = this.add.text(cx, y, 'Enter name...', {
       fontSize: '18px', fill: '#555', fontFamily: 'monospace',
     }).setOrigin(0.5);
+    const hit = this.add.rectangle(cx, y, 280, 40, 0x000000, 0).setInteractive();
+    hit.on('pointerdown', () => this._setFocus('name'));
+
     this.input.keyboard.on('keydown', (e) => {
-      if (e.key === 'Backspace') this.nameValue = this.nameValue.slice(0, -1);
-      else if (e.key.length === 1 && this.nameValue.length < 16) this.nameValue += e.key;
-      this.nameText.setText(this.nameValue || 'Enter name...');
-      this.nameText.setStyle({ fill: this.nameValue ? '#ffffff' : '#555' });
+      if (this.activeInput === 'name') {
+        if (e.key === 'Backspace') this.nameValue = this.nameValue.slice(0, -1);
+        else if (e.key === 'Tab') { e.preventDefault?.(); this._setFocus('roomCode'); return; }
+        else if (e.key.length === 1 && this.nameValue.length < 16) this.nameValue += e.key;
+        this.nameText.setText(this.nameValue || 'Enter name...');
+        this.nameText.setStyle({ fill: this.nameValue ? '#ffffff' : '#555' });
+      }
     });
+  }
+
+  _setFocus(field) {
+    this.activeInput = field;
+    this.nameBorder?.setFillStyle(field === 'name' ? 0x00ffcc : 0x444444);
+    this.roomCodeBorder?.setFillStyle(field === 'roomCode' ? 0x00ffcc : 0x333333);
   }
 
   _createClassPicker(cx, y) {
@@ -139,22 +152,28 @@ export class JoinScene extends Phaser.Scene {
 
   _createRoomCodeInput(cx, y) {
     this.roomCodeValue = '';
+    this.roomCodeBorder = this.add.rectangle(cx, y, 202, 38, 0x333333);
     this.add.rectangle(cx, y, 200, 36, 0x111111);
-    this.add.rectangle(cx, y, 202, 38, 0x333333);
     this.roomCodeText = this.add.text(cx, y, '______', {
       fontSize: '22px', fill: '#666', fontFamily: 'monospace', letterSpacing: 8,
     }).setOrigin(0.5);
+    const hit = this.add.rectangle(cx, y, 200, 36, 0x000000, 0).setInteractive();
+    hit.on('pointerdown', () => this._setFocus('roomCode'));
+
     this.input.keyboard.on('keydown', (e) => {
-      if (e.key === 'Enter' && this.roomCodeValue.length === 6) {
-        const name = this.nameValue?.trim() || 'Player';
-        this._joinRoom(this.roomCodeValue, name, this.selectedClass || CLASS_LIST[0].id);
-        return;
+      if (this.activeInput === 'roomCode') {
+        if (e.key === 'Enter' && this.roomCodeValue.length === 6) {
+          const name = this.nameValue?.trim() || 'Player';
+          this._joinRoom(this.roomCodeValue, name, this.selectedClass || CLASS_LIST[0].id);
+          return;
+        }
+        if (e.key === 'Tab') { e.preventDefault?.(); this._setFocus('name'); return; }
+        if (e.key === 'Backspace') this.roomCodeValue = this.roomCodeValue.slice(0, -1);
+        else if (e.key.length === 1 && /[A-Za-z0-9]/.test(e.key) && this.roomCodeValue.length < 6)
+          this.roomCodeValue += e.key.toUpperCase();
+        this.roomCodeText.setText(this.roomCodeValue.padEnd(6, '_'));
+        this.roomCodeText.setStyle({ fill: this.roomCodeValue ? '#ffffff' : '#666' });
       }
-      if (e.key === 'Backspace') this.roomCodeValue = this.roomCodeValue.slice(0, -1);
-      else if (e.key.length === 1 && /[A-Za-z0-9]/.test(e.key) && this.roomCodeValue.length < 6)
-        this.roomCodeValue += e.key.toUpperCase();
-      this.roomCodeText.setText(this.roomCodeValue.padEnd(6, '_'));
-      this.roomCodeText.setStyle({ fill: this.roomCodeValue ? '#ffffff' : '#666' });
     });
   }
 

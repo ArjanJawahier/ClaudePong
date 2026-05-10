@@ -3,6 +3,7 @@ import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { Room } from './game/Room.js';
 import { CLASSES } from '../shared/classes.js';
+import { DEV_SERVER_PORT } from '../shared/dev.config.js';
 
 const app = express();
 const httpServer = createServer(app);
@@ -141,5 +142,5 @@ io.on('connection', (socket) => {
   });
 });
 
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || (process.env.NODE_ENV !== 'production' ? DEV_SERVER_PORT : 3001);
 httpServer.listen(PORT, () => console.log(`Server on :${PORT}`));

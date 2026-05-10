@@ -16,6 +16,7 @@ export const CLASSES = {
     auraRadius: 80,
     slowFactor: 0.4,
     speedupMod: 1.8,
+    abilityDuration: 5000,
   },
   red: {
     id: 'red',
