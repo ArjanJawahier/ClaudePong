@@ -168,3 +168,48 @@ function snapInsideArena(ball) {
     ball.y *= scale;
   }
 }
+
+export function resolveBallCollisions(balls) {
+  const events = [];
+  const diameter = BALL_RADIUS * 2;
+
+  for (let i = 0; i < balls.length; i++) {
+    const a = balls[i];
+    if (!a.active) continue;
+    for (let j = i + 1; j < balls.length; j++) {
+      const b = balls[j];
+      if (!b.active) continue;
+
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq >= diameter * diameter || distSq === 0) continue;
+
+      const dist = Math.sqrt(distSq);
+      const nx = dx / dist;
+      const ny = dy / dist;
+
+      // Only resolve if balls are approaching each other
+      const dvx = a.vx - b.vx;
+      const dvy = a.vy - b.vy;
+      const dot = dvx * nx + dvy * ny;
+      if (dot <= 0) continue;
+
+      // Equal-mass elastic: transfer velocity component along collision normal
+      a.vx -= dot * nx;
+      a.vy -= dot * ny;
+      b.vx += dot * nx;
+      b.vy += dot * ny;
+
+      // Separate to eliminate overlap
+      const overlap = (diameter - dist) * 0.5;
+      a.x -= nx * overlap;
+      a.y -= ny * overlap;
+      b.x += nx * overlap;
+      b.y += ny * overlap;
+
+      events.push({ type: 'ballCollision', ballIds: [a.id, b.id] });
+    }
+  }
+  return events;
+}

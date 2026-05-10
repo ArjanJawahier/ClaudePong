@@ -142,6 +142,7 @@ export class GameScene extends Phaser.Scene {
       case 'go': sfxGo(); this._showCountdown('GO!'); break;
       case 'paddleHit': sfxPaddleHit(); break;
       case 'wallHit': sfxWallHit(); break;
+      case 'ballCollision': sfxPaddleHit(); break;
       case 'goal': if (e.playerId === this.myId) sfxGoal(); this._onGoal(e.playerId, e.livesLeft); break;
       case 'eliminated': sfxEliminated(); this._onEliminated(e.playerId); break;
     }

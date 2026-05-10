@@ -1,4 +1,4 @@
-import { stepBallWithCollision } from './Physics.js';
+import { stepBallWithCollision, resolveBallCollisions } from './Physics.js';
 import {
   ARENA_RADIUS, BALL_RESPAWN_DELAY_MS,
   BALL_STAGGER_DELAY_MS, COUNTDOWN_SECONDS, SPEED_TICK_INTERVAL_MS, DEFAULTS, GOAL_HALF_ANGLE
@@ -161,6 +161,8 @@ export class GameState {
         this.events.push({ type: result.type === 'paddle' ? 'paddleHit' : 'wallHit', playerId: result.playerId, ballId: ball.id });
       }
     }
+
+    for (const ev of resolveBallCollisions(this.balls)) this.events.push(ev);
   }
 
   _handleGoal(ball, playerId) {
