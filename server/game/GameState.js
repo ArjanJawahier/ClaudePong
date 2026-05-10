@@ -1,8 +1,10 @@
 import { stepBallWithCollision, resolveBallCollisions } from './Physics.js';
 import {
-  ARENA_RADIUS, BALL_RESPAWN_DELAY_MS,
-  BALL_STAGGER_DELAY_MS, COUNTDOWN_SECONDS, SPEED_TICK_INTERVAL_MS, DEFAULTS, GOAL_HALF_ANGLE
+  ARENA_RADIUS, BALL_RADIUS, BALL_RESPAWN_DELAY_MS,
+  BALL_STAGGER_DELAY_MS, COUNTDOWN_SECONDS, SPEED_TICK_INTERVAL_MS,
+  DEFAULTS, GOAL_HALF_ANGLE, PADDLE_INSET, PADDLE_THICKNESS,
 } from './constants.js';
+import { CLASSES } from '../../shared/classes.js';
 
 export class GameState {
   constructor(settings, playerList) {
@@ -28,12 +30,14 @@ export class GameState {
       const goalCenter = i * (Math.PI * 2 / playerList.length);
       const goalStart = goalCenter - GOAL_HALF_ANGLE;
       const goalEnd = goalCenter + GOAL_HALF_ANGLE;
-      const paddleHalfAngle = (this.settings.paddleWidth / ARENA_RADIUS) / 2;
+      const basePaddleHalfWidth = (this.settings.paddleWidth / ARENA_RADIUS) / 2;
       this.stats.goalsByPlayer[p.id] = 0;
+      const cls = CLASSES[p.paddleClass] || CLASSES.blue;
       return {
         id: p.id,
         name: p.name,
         color: p.color,
+        paddleClass: p.paddleClass || 'blue',
         lives: this.settings.lives,
         eliminated: false,
         eliminatedAt: null,
@@ -41,9 +45,16 @@ export class GameState {
         goalStart,
         goalEnd,
         paddleAngle: goalCenter,
-        paddleHalfWidth: paddleHalfAngle,
+        basePaddleHalfWidth,
+        paddleHalfWidth: basePaddleHalfWidth,
         paddleTilt: 0,
         input: { left: false, right: false },
+        mb1: false,
+        abilityTimer: cls.abilityDuration || 0,
+        abilityCooldown: 0,
+        abilityActive: false,
+        stuckBalls: [],  // [{ballId, faceIndex, offset}] — Blue only
+        expanded: false, // Red only
       };
     });
   }
@@ -56,20 +67,19 @@ export class GameState {
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
       active: true,
+      stuck: false,
+      stuckPlayerId: null,
+      speedMod: 1.0,
     };
   }
 
   tick(dt) {
     this.events = [];
-
-    if (this.phase === 'countdown') {
-      this._tickCountdown(dt);
-      return;
-    }
+    if (this.phase === 'countdown') { this._tickCountdown(dt); return; }
     if (this.phase !== 'playing') return;
-
     this._tickSpeed(dt);
     this._tickPaddles(dt);
+    this._tickAbilities(dt);
     this._tickBallSpawn(dt);
     this._tickRespawns();
     this._tickBalls(dt);
@@ -116,6 +126,172 @@ export class GameState {
     }
   }
 
+  _tickAbilities(dt) {
+    const dtMs = dt * 1000;
+    for (const p of this.players) {
+      if (p.eliminated) continue;
+      if (p.paddleClass === 'blue')   this._tickBlue(p, dtMs);
+      else if (p.paddleClass === 'red')  this._tickRed(p, dtMs);
+      // purple: aura applied per-ball in _tickBalls
+    }
+  }
+
+  _tickBlue(p, dtMs) {
+    const cls = CLASSES.blue;
+    if (p.mb1) {
+      const canStart = p.abilityTimer >= 500;
+      if (p.abilityActive || canStart) {
+        p.abilityActive = true;
+        p.abilityTimer = Math.max(0, p.abilityTimer - dtMs);
+        if (p.abilityTimer === 0) p.abilityActive = false;
+      } else {
+        p.abilityActive = false;
+      }
+      this._updateStuckBallPositions(p);
+    } else {
+      p.abilityActive = false;
+      p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
+      if (p.stuckBalls.length > 0) this._releaseStuckBalls(p);
+    }
+  }
+
+  _tickRed(p, dtMs) {
+    const cls = CLASSES.red;
+    if (p.mb1 && (p.expanded || p.abilityTimer >= 500)) {
+      if (!p.expanded) p.expanded = true;
+      p.paddleHalfWidth = p.basePaddleHalfWidth * cls.sizeMultiplier;
+      p.abilityTimer = Math.max(0, p.abilityTimer - dtMs);
+      if (p.abilityTimer === 0) {
+        p.expanded = false;
+        p.paddleHalfWidth = p.basePaddleHalfWidth;
+      }
+    } else {
+      if (p.expanded) {
+        p.expanded = false;
+        p.paddleHalfWidth = p.basePaddleHalfWidth;
+      }
+      if (!p.mb1) p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
+    }
+  }
+
+  _updateStuckBallPositions(p) {
+    for (const sb of p.stuckBalls) {
+      const ball = this.balls.find(b => b.id === sb.ballId);
+      if (!ball || !ball.active) continue;
+      const pos = this._stuckBallPosition(p, sb.faceIndex, sb.offset);
+      ball.x = pos.x;
+      ball.y = pos.y;
+      ball.vx = 0;
+      ball.vy = 0;
+    }
+  }
+
+  _stuckBallPosition(p, faceIndex, offset) {
+    const { paddleAngle, paddleTilt, paddleHalfWidth } = p;
+    const R = ARENA_RADIUS - PADDLE_INSET;
+    const Mx = R * Math.cos(paddleHalfWidth) * Math.cos(paddleAngle);
+    const My = R * Math.cos(paddleHalfWidth) * Math.sin(paddleAngle);
+    const halfThick = PADDLE_THICKNESS / 2;
+    const halfLen = R * Math.sin(paddleHalfWidth);
+    const nx = Math.cos(paddleAngle + paddleTilt);
+    const ny = Math.sin(paddleAngle + paddleTilt);
+    const tx = -Math.sin(paddleAngle + paddleTilt);
+    const ty =  Math.cos(paddleAngle + paddleTilt);
+    const edges = [
+      { cox: -nx * halfThick, coy: -ny * halfThick, enx: -nx, eny: -ny },
+      { cox:  nx * halfThick, coy:  ny * halfThick, enx:  nx, eny:  ny },
+      { cox: -tx * halfLen,   coy: -ty * halfLen,   enx: -tx, eny: -ty },
+      { cox:  tx * halfLen,   coy:  ty * halfLen,   enx:  tx, eny:  ty },
+    ];
+    const e = edges[faceIndex];
+    const ex = Mx + e.cox, ey = My + e.coy;
+    const etx = -e.eny, ety = e.enx;
+    return {
+      x: ex + BALL_RADIUS * e.enx + offset * etx,
+      y: ey + BALL_RADIUS * e.eny + offset * ety,
+    };
+  }
+
+  _releaseStuckBalls(p) {
+    const nx = Math.cos(p.paddleAngle + p.paddleTilt);
+    const ny = Math.sin(p.paddleAngle + p.paddleTilt);
+    const speed = this.settings.ballSpeed * this.speedMultiplier;
+    for (const sb of p.stuckBalls) {
+      const ball = this.balls.find(b => b.id === sb.ballId);
+      if (!ball || !ball.active) continue;
+      ball.stuck = false;
+      ball.stuckPlayerId = null;
+      ball.vx = -nx * speed;
+      ball.vy = -ny * speed;
+      ball.speedMod = 1.0;
+    }
+    p.stuckBalls = [];
+  }
+
+  _tryStickBall(p, ball, faceIndex, offset) {
+    const faceBalls = p.stuckBalls.filter(sb => sb.faceIndex === faceIndex);
+    if (faceBalls.length >= CLASSES.blue.maxPerFace) return false;
+    ball.stuck = true;
+    ball.stuckPlayerId = p.id;
+    ball.vx = 0;
+    ball.vy = 0;
+    p.stuckBalls.push({ ballId: ball.id, faceIndex, offset });
+    return true;
+  }
+
+  _tickBalls(dt) {
+    const purplePlayers = this.players.filter(p => !p.eliminated && p.paddleClass === 'purple');
+
+    for (const ball of this.balls) {
+      if (!ball.active || ball.stuck) continue;
+
+      // Purple aura
+      let inSlowZone = false;
+      for (const p of purplePlayers) {
+        const cls = CLASSES.purple;
+        const R = ARENA_RADIUS - PADDLE_INSET;
+        const ax = R * Math.cos(p.paddleHalfWidth) * Math.cos(p.paddleAngle);
+        const ay = R * Math.cos(p.paddleHalfWidth) * Math.sin(p.paddleAngle);
+        const dx = ball.x - ax, dy = ball.y - ay;
+        if (dx * dx + dy * dy > cls.auraRadius * cls.auraRadius) continue;
+        if (p.mb1) {
+          ball.speedMod = cls.speedupMod;
+        } else {
+          inSlowZone = true;
+          const spd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+          const target = this.settings.ballSpeed * this.speedMultiplier * cls.slowFactor;
+          if (spd > target && spd > 0) { ball.vx *= target / spd; ball.vy *= target / spd; }
+        }
+      }
+
+      // Speed normalization (skipped for slow-zone balls — already handled above)
+      if (!inSlowZone) {
+        const spd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+        const target = this.settings.ballSpeed * this.speedMultiplier * ball.speedMod;
+        if (spd > 0 && Math.abs(spd - target) > 1) { ball.vx *= target / spd; ball.vy *= target / spd; }
+      }
+
+      const result = stepBallWithCollision(ball, dt, this.players);
+      if (!result) continue;
+
+      if (result.type === 'goal') {
+        this._handleGoal(ball, result.playerId);
+      } else if (result.type === 'paddle') {
+        ball.speedMod = 1.0;
+        const hitter = this.players.find(p => p.id === result.playerId);
+        if (hitter && hitter.paddleClass === 'blue' && hitter.abilityActive && hitter.mb1) {
+          this._tryStickBall(hitter, ball, result.faceIndex, result.offset);
+        }
+        this.events.push({ type: 'paddleHit', playerId: result.playerId, ballId: ball.id });
+      } else {
+        ball.speedMod = 1.0;
+        this.events.push({ type: 'wallHit', playerId: result.playerId, ballId: ball.id });
+      }
+    }
+
+    for (const ev of resolveBallCollisions(this.balls)) this.events.push(ev);
+  }
+
   _tickBallSpawn(dt) {
     if (this.ballSpawnQueue <= 0) return;
     this.ballSpawnTimer -= dt * 1000;
@@ -142,29 +318,6 @@ export class GameState {
     });
   }
 
-  _tickBalls(dt) {
-    for (const ball of this.balls) {
-      if (!ball.active) continue;
-      const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
-      const targetSpeed = this.settings.ballSpeed * this.speedMultiplier;
-      if (Math.abs(speed - targetSpeed) > 1) {
-        const scale = targetSpeed / speed;
-        ball.vx *= scale;
-        ball.vy *= scale;
-      }
-      const result = stepBallWithCollision(ball, dt, this.players);
-      if (!result) continue;
-
-      if (result.type === 'goal') {
-        this._handleGoal(ball, result.playerId);
-      } else {
-        this.events.push({ type: result.type === 'paddle' ? 'paddleHit' : 'wallHit', playerId: result.playerId, ballId: ball.id });
-      }
-    }
-
-    for (const ev of resolveBallCollisions(this.balls)) this.events.push(ev);
-  }
-
   _handleGoal(ball, playerId) {
     const player = this.players.find(p => p.id === playerId);
     if (!player || player.eliminated) return;
@@ -177,6 +330,9 @@ export class GameState {
       player.eliminatedAt = Date.now();
       this.stats.eliminationOrder.push(playerId);
       this.events.push({ type: 'eliminated', playerId });
+      if (player.paddleClass === 'blue' && player.stuckBalls.length > 0) {
+        this._releaseStuckBalls(player);
+      }
     }
 
     ball.active = false;
@@ -215,6 +371,7 @@ export class GameState {
       const maxTilt = (this.settings.maxPaddleTilt * Math.PI) / 180;
       p.paddleTilt = Math.max(-maxTilt, Math.min(maxTilt, Number(input.tilt) || 0));
     }
+    if (input.mb1 !== undefined) p.mb1 = !!input.mb1;
   }
 
   snapshot() {
@@ -222,13 +379,23 @@ export class GameState {
       phase: this.phase,
       countdownValue: this.countdownValue,
       speedMultiplier: this.speedMultiplier,
-      balls: this.balls.filter(b => b.active).map(b => ({ id: b.id, x: b.x, y: b.y })),
+      balls: this.balls.filter(b => b.active).map(b => ({
+        id: b.id, x: b.x, y: b.y,
+        stuck: b.stuck,
+        stuckPlayerId: b.stuckPlayerId,
+      })),
       players: this.players.map(p => ({
         id: p.id, name: p.name, color: p.color,
         lives: p.lives, eliminated: p.eliminated,
         goalCenter: p.goalCenter, goalStart: p.goalStart, goalEnd: p.goalEnd,
         paddleAngle: p.paddleAngle, paddleHalfWidth: p.paddleHalfWidth,
         paddleTilt: p.paddleTilt,
+        paddleClass: p.paddleClass,
+        mb1: p.mb1,
+        abilityActive: p.abilityActive,
+        abilityTimer: p.abilityTimer,
+        abilityCooldown: p.abilityCooldown,
+        expanded: p.expanded,
       })),
     };
   }

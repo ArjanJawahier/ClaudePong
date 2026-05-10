@@ -85,8 +85,8 @@ export class EndScene extends Phaser.Scene {
     const cx = this.scale.width / 2;
     const cy = this.scale.height - 70;
 
-    const btn = this.add.rectangle(cx, cy, 220, 48, 0x001133).setInteractive();
     this.add.rectangle(cx, cy, 224, 52, 0x00ffcc);
+    const btn = this.add.rectangle(cx, cy, 220, 48, 0x001133).setInteractive();
     const text = this.add.text(cx, cy, 'BACK TO LOBBY', {
       fontSize: '18px', fill: '#00ffcc', fontFamily: 'monospace', fontStyle: 'bold'
     }).setOrigin(0.5);

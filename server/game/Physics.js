@@ -117,7 +117,8 @@ function checkRectCollision(ball, player) {
     { cox:  tx * halfLen,   coy:  ty * halfLen,   enx:  tx, eny:  ty, span: halfThick }, // right cap
   ];
 
-  for (const e of edges) {
+  for (let fi = 0; fi < edges.length; fi++) {
+    const e = edges[fi];
     const ex = Mx + e.cox;
     const ey = My + e.coy;
 
@@ -142,7 +143,7 @@ function checkRectCollision(ball, player) {
     ball.x += e.enx * (BALL_RADIUS - d);
     ball.y += e.eny * (BALL_RADIUS - d);
 
-    return { type: 'paddle', playerId: player.id };
+    return { type: 'paddle', playerId: player.id, faceIndex: fi, offset: proj };
   }
 
   return null;
@@ -179,6 +180,7 @@ export function resolveBallCollisions(balls) {
     for (let j = i + 1; j < balls.length; j++) {
       const b = balls[j];
       if (!b.active) continue;
+      if (a.stuck && b.stuck) continue;
 
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -188,25 +190,34 @@ export function resolveBallCollisions(balls) {
       const dist = Math.sqrt(distSq);
       const nx = dx / dist;
       const ny = dy / dist;
+      const overlap = diameter - dist;
 
-      // Only resolve if balls are approaching each other
-      const dvx = a.vx - b.vx;
-      const dvy = a.vy - b.vy;
-      const dot = dvx * nx + dvy * ny;
-      if (dot <= 0) continue;
-
-      // Equal-mass elastic: transfer velocity component along collision normal
-      a.vx -= dot * nx;
-      a.vy -= dot * ny;
-      b.vx += dot * nx;
-      b.vy += dot * ny;
-
-      // Separate to eliminate overlap
-      const overlap = (diameter - dist) * 0.5;
-      a.x -= nx * overlap;
-      a.y -= ny * overlap;
-      b.x += nx * overlap;
-      b.y += ny * overlap;
+      if (a.stuck) {
+        // a immovable — reflect b off a
+        const dot = b.vx * (-nx) + b.vy * (-ny);
+        if (dot > 0) { b.vx -= 2 * dot * (-nx); b.vy -= 2 * dot * (-ny); }
+        b.x += nx * overlap;
+        b.y += ny * overlap;
+        b.speedMod = 1.0;
+      } else if (b.stuck) {
+        // b immovable — reflect a off b
+        const dot = a.vx * nx + a.vy * ny;
+        if (dot > 0) { a.vx -= 2 * dot * nx; a.vy -= 2 * dot * ny; }
+        a.x -= nx * overlap;
+        a.y -= ny * overlap;
+        a.speedMod = 1.0;
+      } else {
+        const dvx = a.vx - b.vx;
+        const dvy = a.vy - b.vy;
+        const dot = dvx * nx + dvy * ny;
+        if (dot <= 0) continue;
+        a.vx -= dot * nx; a.vy -= dot * ny;
+        b.vx += dot * nx; b.vy += dot * ny;
+        a.x -= nx * overlap * 0.5; a.y -= ny * overlap * 0.5;
+        b.x += nx * overlap * 0.5; b.y += ny * overlap * 0.5;
+        a.speedMod = 1.0;
+        b.speedMod = 1.0;
+      }
 
       events.push({ type: 'ballCollision', ballIds: [a.id, b.id] });
     }

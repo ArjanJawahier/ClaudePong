@@ -17,8 +17,8 @@ export class Room {
 
   setIo(io) { this.io = io; }
 
-  addPlayer(socketId, clientId, name, color) {
-    this.players.set(socketId, { id: socketId, clientId, name, color, connected: true });
+  addPlayer(socketId, clientId, name, color, paddleClass = 'blue') {
+    this.players.set(socketId, { id: socketId, clientId, name, color, paddleClass, connected: true });
   }
 
   removePlayer(socketId) {
@@ -169,7 +169,7 @@ export class Room {
       roomId: this.id,
       owner: this.ownerSocketId,
       settings: this.settings,
-      players: [...this.players.values()].map(p => ({ id: p.id, name: p.name, color: p.color })),
+      players: [...this.players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, paddleClass: p.paddleClass })),
     };
   }
 

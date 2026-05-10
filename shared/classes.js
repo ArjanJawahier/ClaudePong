@@ -1,0 +1,32 @@
+export const CLASSES = {
+  blue: {
+    id: 'blue',
+    name: 'Sticky',
+    color: '#44aaff',
+    description: 'Catch balls and aim your shot',
+    abilityDuration: 5000,
+    abilityCooldown: 15000,
+    maxPerFace: 2,
+  },
+  purple: {
+    id: 'purple',
+    name: 'Timekeeper',
+    color: '#cc44ff',
+    description: 'Slow nearby balls; hold MB1 to accelerate them',
+    auraRadius: 80,
+    slowFactor: 0.4,
+    speedupMod: 1.8,
+  },
+  red: {
+    id: 'red',
+    name: 'Bulwark',
+    color: '#ff4444',
+    description: 'Hold MB1 to expand your paddle',
+    abilityDuration: 5000,
+    abilityCooldown: 15000,
+    sizeMultiplier: 1.5,
+    hazeDuration: 100,
+  },
+};
+
+export const CLASS_LIST = Object.values(CLASSES);

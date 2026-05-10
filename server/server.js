@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { Room } from './game/Room.js';
+import { CLASSES } from '../shared/classes.js';
 
 const app = express();
 const httpServer = createServer(app);
@@ -27,20 +28,21 @@ io.on('connection', (socket) => {
   console.log('connect', socket.id);
   let currentRoomId = null;
 
-  socket.on('createRoom', ({ name, color, clientId }, cb) => {
+  socket.on('createRoom', ({ name, paddleClass, clientId }, cb) => {
     let roomId;
     try { roomId = generateRoomId(); } catch { return cb({ error: 'Server busy, try again' }); }
+    const color = (CLASSES[paddleClass] || CLASSES.blue).color;
     const room = new Room(roomId, socket.id);
     room.setIo(io);
     rooms.set(roomId, room);
-    room.addPlayer(socket.id, clientId, name, color);
+    room.addPlayer(socket.id, clientId, name, color, paddleClass || 'blue');
     socket.join(roomId);
     currentRoomId = roomId;
     cb({ roomId, isOwner: true, lobby: room.lobbySnapshot() });
     console.log(`Room created: ${roomId} by ${name}`);
   });
 
-  socket.on('joinRoom', ({ roomId, name, color, clientId }, cb) => {
+  socket.on('joinRoom', ({ roomId, name, paddleClass, clientId }, cb) => {
     let room = rooms.get(roomId);
     if (!room) {
       if (process.env.NODE_ENV === 'production') return cb({ error: 'Room not found' });
@@ -51,7 +53,8 @@ io.on('connection', (socket) => {
     if (room.game && room.game.phase !== 'ended') return cb({ error: 'Game already in progress' });
     if (room.players.size >= 16) return cb({ error: 'Room full' });
 
-    room.addPlayer(socket.id, clientId, name, color);
+    const color = (CLASSES[paddleClass] || CLASSES.blue).color;
+    room.addPlayer(socket.id, clientId, name, color, paddleClass || 'blue');
     socket.join(roomId);
     currentRoomId = roomId;
     const isOwner = socket.id === room.ownerSocketId;
@@ -92,6 +95,17 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomId);
     if (!room || socket.id !== room.ownerSocketId) return;
     room.updateSettings(settings);
+  });
+
+  socket.on('changeClass', ({ paddleClass }) => {
+    const room = rooms.get(currentRoomId);
+    if (!room) return;
+    const player = room.players.get(socket.id);
+    if (!player) return;
+    const cls = CLASSES[paddleClass] || CLASSES.blue;
+    player.paddleClass = cls.id;
+    player.color = cls.color;
+    room.broadcast('lobbyUpdate', room.lobbySnapshot());
   });
 
   socket.on('startGame', () => {

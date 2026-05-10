@@ -2,19 +2,14 @@ import Phaser from 'phaser';
 import { socket } from '../socket.js';
 import { sfxPaddleHit, sfxWallHit, sfxGoal, sfxEliminated, sfxCountdown, sfxGo } from '../audio.js';
 import { ARENA_RADIUS as SERVER_ARENA_RADIUS, BALL_RADIUS, PADDLE_THICKNESS, PADDLE_INSET } from '@shared/constants.js';
+import { CLASSES } from '@shared/classes.js';
 
 const ARENA_RADIUS = 300;
 const GLOW_COLOR = 0x00ffcc;
 const STONE_COLOR = 0x888888;
 const LABEL_RADIUS = ARENA_RADIUS + 52;
 const COORD_SCALE = ARENA_RADIUS / SERVER_ARENA_RADIUS;
-
-function _clipToCircle(x, y, cx, cy, r) {
-  const dx = x - cx, dy = y - cy;
-  const dist = Math.sqrt(dx * dx + dy * dy);
-  if (dist <= r) return [x, y];
-  return [cx + dx / dist * r, cy + dy / dist * r];
-}
+const PURPLE_AURA_R = CLASSES.purple.auraRadius * COORD_SCALE;
 
 export class GameScene extends Phaser.Scene {
   constructor() { super('GameScene'); }
@@ -30,6 +25,7 @@ export class GameScene extends Phaser.Scene {
 
     this.wallGfx = null;
     this.paddleGfx = null;
+    this.effectGfx = null;
     this.ballObjects = new Map();
 
     this.lastElimHash = null;
@@ -39,13 +35,17 @@ export class GameScene extends Phaser.Scene {
     this.lastInputSent = {};
     this._lastTiltSent = 0;
     this.hudLabels = [];
+
+    // Per-player haze state for Red animation
+    this.hazeStates = new Map();    // playerId → { elapsed, duration, expanding, halfWidth }
+    this.prevExpanded = new Map();  // playerId → bool
+    this.abilityBar = null;
   }
 
   create() {
     const { width, height } = this.scale;
     this.arenaCenter = { x: width / 2, y: height / 2 };
 
-    // Rotate field so this player's goal appears at the bottom (π/2)
     const myIndex = this.players.findIndex(p => p.id === this.myId);
     if (myIndex >= 0) {
       const myGoalCenter = myIndex * (Math.PI * 2 / this.players.length);
@@ -55,12 +55,14 @@ export class GameScene extends Phaser.Scene {
     this.input.setDefaultCursor('crosshair');
     this._drawDecorativeBackground();
 
-    this.wallGfx = this.add.graphics().setDepth(1);
+    this.wallGfx   = this.add.graphics().setDepth(1);
+    this.effectGfx = this.add.graphics().setDepth(1.5);
     this.paddleGfx = this.add.graphics().setDepth(2);
 
     this._setupHudLabels();
     this._setupInput();
     this._setupCountdown();
+    this._createAbilityBarHUD();
     this._registerSocketEvents();
   }
 
@@ -104,6 +106,19 @@ export class GameScene extends Phaser.Scene {
       a: Phaser.Input.Keyboard.KeyCodes.A,
       d: Phaser.Input.Keyboard.KeyCodes.D,
     });
+
+    this.input.on('pointerdown', (ptr) => {
+      if (ptr.leftButtonDown() && !this.lastInputSent.mb1) {
+        socket.emit('input', { mb1: true });
+        this.lastInputSent.mb1 = true;
+      }
+    });
+    this.input.on('pointerup', (ptr) => {
+      if (!ptr.leftButtonDown() && this.lastInputSent.mb1) {
+        socket.emit('input', { mb1: false });
+        this.lastInputSent.mb1 = false;
+      }
+    });
   }
 
   _setupCountdown() {
@@ -138,13 +153,13 @@ export class GameScene extends Phaser.Scene {
 
   _handleEvent(e) {
     switch (e.type) {
-      case 'countdown': sfxCountdown(); this._showCountdown(e.value); break;
-      case 'go': sfxGo(); this._showCountdown('GO!'); break;
-      case 'paddleHit': sfxPaddleHit(); break;
-      case 'wallHit': sfxWallHit(); break;
-      case 'ballCollision': sfxPaddleHit(); break;
-      case 'goal': if (e.playerId === this.myId) sfxGoal(); this._onGoal(e.playerId, e.livesLeft); break;
-      case 'eliminated': sfxEliminated(); this._onEliminated(e.playerId); break;
+      case 'countdown':      sfxCountdown(); this._showCountdown(e.value); break;
+      case 'go':             sfxGo(); this._showCountdown('GO!'); break;
+      case 'paddleHit':      sfxPaddleHit(); break;
+      case 'wallHit':        sfxWallHit(); break;
+      case 'ballCollision':  sfxPaddleHit(); break;
+      case 'goal':           if (e.playerId === this.myId) sfxGoal(); this._onGoal(e.playerId, e.livesLeft); break;
+      case 'eliminated':     sfxEliminated(); this._onEliminated(e.playerId); break;
     }
   }
 
@@ -171,11 +186,13 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  update() {
+  update(time, delta) {
     if (this.gameState) {
       this._updateWalls(this.gameState.players);
       this._updatePaddles(this.gameState.players);
-      this._updateBalls(this.gameState.balls);
+      this._updateEffects(this.gameState.players, delta);
+      this._updateBalls(this.gameState.balls, this.gameState.players);
+      this._updateAbilityBar();
     }
     this._sendInput();
     this._sendMouseTilt();
@@ -219,7 +236,7 @@ export class GameScene extends Phaser.Scene {
 
   _updatePaddles(players) {
     const hash = players.map(p =>
-      p.eliminated ? 'x' : `${p.paddleAngle.toFixed(3)},${p.paddleTilt.toFixed(3)}`
+      p.eliminated ? 'x' : `${p.paddleAngle.toFixed(3)},${p.paddleTilt.toFixed(3)},${p.paddleHalfWidth.toFixed(4)}`
     ).join('|');
     if (hash === this.lastPaddleHash) return;
     this.lastPaddleHash = hash;
@@ -234,12 +251,10 @@ export class GameScene extends Phaser.Scene {
       const displayAngle = p.paddleAngle + R;
       const r = ARENA_RADIUS - PADDLE_INSET * COORD_SCALE;
 
-      // Paddle center
       const midDist = Math.cos(p.paddleHalfWidth) * r;
       const px = cx + Math.cos(displayAngle) * midDist;
       const py = cy + Math.sin(displayAngle) * midDist;
 
-      // Outward normal and tangent in screen-space
       const nx = Math.cos(displayAngle + p.paddleTilt);
       const ny = Math.sin(displayAngle + p.paddleTilt);
       const tx = -Math.sin(displayAngle + p.paddleTilt);
@@ -248,7 +263,6 @@ export class GameScene extends Phaser.Scene {
       const halfLen   = Math.sin(p.paddleHalfWidth) * r;
       const halfThick = (PADDLE_THICKNESS / 2) * COORD_SCALE;
 
-      // 4 corners: front = toward center (-n), back = toward wall (+n)
       const flx = px - nx * halfThick - tx * halfLen;
       const fly = py - ny * halfThick - ty * halfLen;
       const frx = px - nx * halfThick + tx * halfLen;
@@ -258,7 +272,6 @@ export class GameScene extends Phaser.Scene {
       const blx = px + nx * halfThick - tx * halfLen;
       const bly = py + ny * halfThick - ty * halfLen;
 
-      // Dark fill
       this.paddleGfx.fillStyle(0x112222, 0.85);
       this.paddleGfx.beginPath();
       this.paddleGfx.moveTo(flx, fly);
@@ -268,7 +281,6 @@ export class GameScene extends Phaser.Scene {
       this.paddleGfx.closePath();
       this.paddleGfx.fillPath();
 
-      // Colored outline
       this.paddleGfx.lineStyle(2, pColor, 1);
       this.paddleGfx.beginPath();
       this.paddleGfx.moveTo(flx, fly);
@@ -278,7 +290,6 @@ export class GameScene extends Phaser.Scene {
       this.paddleGfx.closePath();
       this.paddleGfx.strokePath();
 
-      // Front-face highlight (toward center)
       this.paddleGfx.lineStyle(3, 0xffffff, 0.45);
       this.paddleGfx.beginPath();
       this.paddleGfx.moveTo(flx, fly);
@@ -287,7 +298,76 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  _updateBalls(balls) {
+  _updateEffects(players, delta) {
+    this.effectGfx.clear();
+    const { x: cx, y: cy } = this.arenaCenter;
+    const R = this.rotationOffset;
+    const basePaddleHalfWidth = (this.settings.paddleWidth / SERVER_ARENA_RADIUS) / 2;
+
+    for (const p of players) {
+      if (p.eliminated) continue;
+
+      // Purple: pulsing aura circle
+      if (p.paddleClass === 'purple') {
+        const displayAngle = p.paddleAngle + R;
+        const r = ARENA_RADIUS - PADDLE_INSET * COORD_SCALE;
+        const midDist = Math.cos(p.paddleHalfWidth) * r;
+        const ax = cx + Math.cos(displayAngle) * midDist;
+        const ay = cy + Math.sin(displayAngle) * midDist;
+        const pulse = 0.5 + 0.5 * Math.sin(this.time.now / 300);
+        const auraColor = p.mb1 ? 0xff88ff : 0xcc44ff;
+        this.effectGfx.lineStyle(2, auraColor, 0.15 + 0.25 * pulse);
+        this.effectGfx.strokeCircle(ax, ay, PURPLE_AURA_R);
+        this.effectGfx.lineStyle(1, auraColor, 0.08 + 0.12 * pulse);
+        this.effectGfx.strokeCircle(ax, ay, PURPLE_AURA_R * 0.7);
+      }
+
+      // Red: haze animation on expand/shrink transitions
+      if (p.paddleClass === 'red') {
+        const wasExpanded = this.prevExpanded.get(p.id);
+        if (wasExpanded !== p.expanded) {
+          const expandedHalfWidth = basePaddleHalfWidth * CLASSES.red.sizeMultiplier;
+          this.hazeStates.set(p.id, {
+            elapsed: 0,
+            duration: CLASSES.red.hazeDuration,
+            expanding: p.expanded,
+            halfWidth: expandedHalfWidth,
+          });
+          this.prevExpanded.set(p.id, p.expanded);
+        }
+
+        const haze = this.hazeStates.get(p.id);
+        if (haze && haze.elapsed < haze.duration) {
+          haze.elapsed += delta;
+          const t = Math.min(haze.elapsed / haze.duration, 1);
+          const alpha = haze.expanding ? (1 - t) * 0.6 : (1 - t) * 0.4;
+
+          const displayAngle = p.paddleAngle + R;
+          const r = ARENA_RADIUS - PADDLE_INSET * COORD_SCALE;
+          const midDist = Math.cos(haze.halfWidth) * r;
+          const hx = cx + Math.cos(displayAngle) * midDist;
+          const hy = cy + Math.sin(displayAngle) * midDist;
+          const nx = Math.cos(displayAngle + p.paddleTilt);
+          const ny = Math.sin(displayAngle + p.paddleTilt);
+          const tx = -Math.sin(displayAngle + p.paddleTilt);
+          const ty =  Math.cos(displayAngle + p.paddleTilt);
+          const halfLen   = Math.sin(haze.halfWidth) * r;
+          const halfThick = (PADDLE_THICKNESS / 2) * COORD_SCALE * CLASSES.red.sizeMultiplier;
+
+          this.effectGfx.lineStyle(6, 0xff4444, alpha);
+          this.effectGfx.beginPath();
+          this.effectGfx.moveTo(hx - nx * halfThick - tx * halfLen, hy - ny * halfThick - ty * halfLen);
+          this.effectGfx.lineTo(hx - nx * halfThick + tx * halfLen, hy - ny * halfThick + ty * halfLen);
+          this.effectGfx.lineTo(hx + nx * halfThick + tx * halfLen, hy + ny * halfThick + ty * halfLen);
+          this.effectGfx.lineTo(hx + nx * halfThick - tx * halfLen, hy + ny * halfThick - ty * halfLen);
+          this.effectGfx.closePath();
+          this.effectGfx.strokePath();
+        }
+      }
+    }
+  }
+
+  _updateBalls(balls, players) {
     const { x: cx, y: cy } = this.arenaCenter;
     const cos = Math.cos(this.rotationOffset);
     const sin = Math.sin(this.rotationOffset);
@@ -305,17 +385,74 @@ export class GameScene extends Phaser.Scene {
       const bx = cx + (ball.x * cos - ball.y * sin) * COORD_SCALE;
       const by = cy + (ball.x * sin + ball.y * cos) * COORD_SCALE;
 
+      // Stuck ball tint: use the owning player's color
+      let glowColor = GLOW_COLOR;
+      let coreColor = 0xffffff;
+      if (ball.stuck && ball.stuckPlayerId) {
+        const owner = players && players.find(p => p.id === ball.stuckPlayerId);
+        if (owner) {
+          glowColor = Phaser.Display.Color.HexStringToColor(owner.color).color;
+          coreColor = glowColor;
+        }
+      }
+
       if (this.ballObjects.has(ball.id)) {
         const obj = this.ballObjects.get(ball.id);
-        obj.glow1.setPosition(bx, by);
-        obj.glow2.setPosition(bx, by);
-        obj.core.setPosition(bx, by);
+        obj.glow1.setPosition(bx, by).setFillStyle(glowColor);
+        obj.glow2.setPosition(bx, by).setFillStyle(glowColor);
+        obj.core.setPosition(bx, by).setFillStyle(coreColor);
       } else {
-        const glow1 = this.add.circle(bx, by, BALL_RADIUS * 2, GLOW_COLOR).setAlpha(0.42).setDepth(3);
-        const glow2 = this.add.circle(bx, by, BALL_RADIUS * 1.2, GLOW_COLOR).setAlpha(0.82).setDepth(3);
-        const core = this.add.circle(bx, by, BALL_RADIUS, 0xffffff).setDepth(3);
+        const glow1 = this.add.circle(bx, by, BALL_RADIUS * 2 * COORD_SCALE, glowColor).setAlpha(0.42).setDepth(3);
+        const glow2 = this.add.circle(bx, by, BALL_RADIUS * 1.2 * COORD_SCALE, glowColor).setAlpha(0.82).setDepth(3);
+        const core  = this.add.circle(bx, by, BALL_RADIUS * COORD_SCALE, coreColor).setDepth(3);
         this.ballObjects.set(ball.id, { glow1, glow2, core });
       }
+    }
+  }
+
+  _createAbilityBarHUD() {
+    const me = this.players.find(p => p.id === this.myId);
+    if (!me) return;
+    const cls = CLASSES[me.paddleClass];
+    if (!cls || !cls.abilityDuration) return;
+
+    const { width, height } = this.scale;
+    const cx = width / 2;
+    const barY = height - 22;
+    const barW = 200, barH = 8;
+    const colorInt = Phaser.Display.Color.HexStringToColor(cls.color).color;
+
+    this.add.rectangle(cx, barY, barW + 6, barH + 6, 0x111111).setDepth(10);
+    this.add.rectangle(cx, barY, barW, barH, 0x222222).setDepth(10);
+    const fill = this.add.rectangle(cx - barW / 2, barY, barW, barH, colorInt)
+      .setOrigin(0, 0.5).setDepth(10);
+    const label = this.add.text(cx, barY - 14, `${cls.name.toUpperCase()}  [MB1]`, {
+      fontSize: '11px', fill: cls.color, fontFamily: 'monospace',
+    }).setOrigin(0.5).setDepth(10);
+    const timerText = this.add.text(cx + barW / 2 + 8, barY, '', {
+      fontSize: '11px', fill: '#aaaaaa', fontFamily: 'monospace',
+    }).setOrigin(0, 0.5).setDepth(10);
+
+    this.abilityBar = { cls, fill, label, timerText, barW, barH, colorInt };
+  }
+
+  _updateAbilityBar() {
+    if (!this.abilityBar) return;
+    const me = this.gameState.players.find(p => p.id === this.myId);
+    if (!me) return;
+
+    const { cls, fill, timerText, barW, barH, colorInt } = this.abilityBar;
+
+    if (me.abilityCooldown > 0) {
+      const pct = 1 - me.abilityCooldown / cls.abilityCooldown;
+      fill.setSize(barW * pct, barH).setFillStyle(0x444444);
+      timerText.setText(`${(me.abilityCooldown / 1000).toFixed(1)}s`).setStyle({ fill: '#555555' });
+    } else {
+      const pct = me.abilityTimer / cls.abilityDuration;
+      const tooLow = me.abilityTimer < 500 && !me.abilityActive;
+      fill.setSize(barW * pct, barH).setFillStyle(tooLow ? 0x553333 : colorInt);
+      timerText.setText(`${(me.abilityTimer / 1000).toFixed(1)}s`)
+        .setStyle({ fill: tooLow ? '#664444' : '#aaaaaa' });
     }
   }
 
@@ -345,8 +482,7 @@ export class GameScene extends Phaser.Scene {
     const relY = this.input.mousePointer.y - py;
     if (relX * relX + relY * relY < 100) return;
 
-    // Project mouse offset onto paddle's inward-radial and tangential axes
-    const radial = relX * (-Math.cos(displayAngle)) + relY * (-Math.sin(displayAngle));
+    const radial     = relX * (-Math.cos(displayAngle)) + relY * (-Math.sin(displayAngle));
     const tangential = relX * Math.cos(displayAngle + Math.PI / 2) + relY * Math.sin(displayAngle + Math.PI / 2);
 
     const maxTilt = ((this.settings.maxPaddleTilt || 45) * Math.PI) / 180;
@@ -365,11 +501,16 @@ export class GameScene extends Phaser.Scene {
     socket.off('state');
     socket.off('events');
     socket.off('gameOver');
+    if (this.lastInputSent.mb1) {
+      socket.emit('input', { mb1: false });
+    }
     for (const obj of this.ballObjects.values()) {
       obj.glow1.destroy();
       obj.glow2.destroy();
       obj.core.destroy();
     }
     this.ballObjects.clear();
+    this.hazeStates.clear();
+    this.prevExpanded.clear();
   }
 }

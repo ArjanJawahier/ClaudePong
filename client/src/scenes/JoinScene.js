@@ -1,8 +1,7 @@
 import Phaser from 'phaser';
 import { socket } from '../socket.js';
 import { DEV_PLAYER } from '@shared/dev.config.js';
-
-const COLORS = ['#ff4444','#44aaff','#44ff88','#ffaa00','#ff44ff','#00ffff','#ff8844','#88ff44'];
+import { CLASS_LIST } from '@shared/classes.js';
 
 export class JoinScene extends Phaser.Scene {
   constructor() { super('JoinScene'); }
@@ -40,99 +39,101 @@ export class JoinScene extends Phaser.Scene {
     const roomCode = this._getRoomCodeFromUrl();
     const isJoining = !!roomCode;
 
-    this.add.text(cx, cy - 140, isJoining ? `Joining room: ${roomCode}` : 'Create or Join a Room', {
-      fontSize: '18px', fill: '#888', fontFamily: 'monospace'
+    this.add.text(cx, cy - 170, isJoining ? `Joining room: ${roomCode}` : 'Create or Join a Room', {
+      fontSize: '18px', fill: '#888', fontFamily: 'monospace',
     }).setOrigin(0.5);
 
-    this._createNameInput(cx, cy - 80);
-    this._createColorPicker(cx, cy + 20);
+    this._createNameInput(cx, cy - 110);
+    this._createClassPicker(cx, cy - 20);
     if (import.meta.env.DEV) this._applyDevDefaults();
 
     const btnText = isJoining ? 'JOIN GAME' : 'CREATE ROOM';
-    const btn = this._createButton(cx, cy + 140, btnText);
+    const btn = this._createButton(cx, cy + 130, btnText);
     btn.on('pointerdown', () => {
       const name = this.nameValue?.trim() || 'Player';
-      const color = this.selectedColor || COLORS[0];
+      const paddleClass = this.selectedClass || CLASS_LIST[0].id;
       if (isJoining) {
-        this._joinRoom(roomCode, name, color);
+        this._joinRoom(roomCode, name, paddleClass);
       } else {
-        this._createRoom(name, color);
+        this._createRoom(name, paddleClass);
       }
     });
 
     if (!isJoining) {
-      this.add.text(cx, cy + 190, 'or enter room code:', {
-        fontSize: '14px', fill: '#555', fontFamily: 'monospace'
+      this.add.text(cx, cy + 180, 'or enter room code:', {
+        fontSize: '14px', fill: '#555', fontFamily: 'monospace',
       }).setOrigin(0.5);
-      this._createRoomCodeInput(cx, cy + 220);
+      this._createRoomCodeInput(cx, cy + 210);
     }
   }
 
   _drawTitle() {
     const cx = this.scale.width / 2;
     const title = this.add.text(cx, 60, 'CLAUDEPONG', {
-      fontSize: '48px', fill: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold'
+      fontSize: '48px', fill: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5);
-
     this.tweens.add({
       targets: title,
       alpha: { from: 0.7, to: 1 },
-      duration: 1200,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
+      duration: 1200, yoyo: true, repeat: -1, ease: 'Sine.easeInOut',
     });
-
     this.add.text(cx, 110, 'circular multiplayer pong', {
-      fontSize: '16px', fill: '#444', fontFamily: 'monospace'
+      fontSize: '16px', fill: '#444', fontFamily: 'monospace',
     }).setOrigin(0.5);
   }
 
   _createNameInput(cx, y) {
     this.nameValue = '';
-    const bg = this.add.rectangle(cx, y, 280, 40, 0x111111).setInteractive();
     this.add.rectangle(cx, y, 282, 42, 0x444444);
     this.add.rectangle(cx, y, 280, 40, 0x111111);
-
     this.nameText = this.add.text(cx, y, 'Enter name...', {
-      fontSize: '18px', fill: '#555', fontFamily: 'monospace'
+      fontSize: '18px', fill: '#555', fontFamily: 'monospace',
     }).setOrigin(0.5);
-
     this.input.keyboard.on('keydown', (e) => {
-      if (e.key === 'Backspace') {
-        this.nameValue = this.nameValue.slice(0, -1);
-      } else if (e.key.length === 1 && this.nameValue.length < 16) {
-        this.nameValue += e.key;
-      }
+      if (e.key === 'Backspace') this.nameValue = this.nameValue.slice(0, -1);
+      else if (e.key.length === 1 && this.nameValue.length < 16) this.nameValue += e.key;
       this.nameText.setText(this.nameValue || 'Enter name...');
       this.nameText.setStyle({ fill: this.nameValue ? '#ffffff' : '#555' });
     });
   }
 
-  _createColorPicker(cx, y) {
-    this.selectedColor = COLORS[0];
-    this.add.text(cx, y - 24, 'Choose color:', {
-      fontSize: '14px', fill: '#888', fontFamily: 'monospace'
+  _createClassPicker(cx, y) {
+    this.selectedClass = CLASS_LIST[0].id;
+    this.classCards = [];
+
+    this.add.text(cx, y - 40, 'Choose class:', {
+      fontSize: '14px', fill: '#888', fontFamily: 'monospace',
     }).setOrigin(0.5);
 
-    const swatchSize = 28;
-    const gap = 8;
-    const totalW = COLORS.length * (swatchSize + gap) - gap;
+    const cardW = 180, cardH = 70, gap = 12;
+    const totalW = CLASS_LIST.length * (cardW + gap) - gap;
     const startX = cx - totalW / 2;
 
-    this.colorSwatches = [];
-    COLORS.forEach((color, i) => {
-      const x = startX + i * (swatchSize + gap) + swatchSize / 2;
-      const border = this.add.rectangle(x, y + 10, swatchSize + 4, swatchSize + 4, 0xffffff).setAlpha(i === 0 ? 1 : 0);
-      const swatch = this.add.rectangle(x, y + 10, swatchSize, swatchSize, Phaser.Display.Color.HexStringToColor(color).color)
-        .setInteractive();
-      swatch.on('pointerdown', () => {
-        this.selectedColor = color;
-        this.colorSwatches.forEach((s, j) => s.border.setAlpha(j === i ? 1 : 0));
+    CLASS_LIST.forEach((cls, i) => {
+      const cardX = startX + i * (cardW + gap) + cardW / 2;
+      const cardY = y + 12;
+      const colorInt = Phaser.Display.Color.HexStringToColor(cls.color).color;
+
+      const border = this.add.rectangle(cardX, cardY, cardW + 4, cardH + 4, colorInt).setAlpha(i === 0 ? 1 : 0.25);
+      const bg = this.add.rectangle(cardX, cardY, cardW, cardH, 0x111122).setInteractive();
+
+      this.add.text(cardX, cardY - 16, cls.name.toUpperCase(), {
+        fontSize: '15px', fill: cls.color, fontFamily: 'monospace', fontStyle: 'bold',
+      }).setOrigin(0.5);
+
+      this.add.text(cardX, cardY + 4, cls.description, {
+        fontSize: '11px', fill: '#aaaaaa', fontFamily: 'monospace',
+        wordWrap: { width: cardW - 10 },
+      }).setOrigin(0.5, 0);
+
+      bg.on('pointerdown', () => {
+        this.selectedClass = cls.id;
+        this.classCards.forEach((c, j) => c.border.setAlpha(j === i ? 1 : 0.25));
       });
-      swatch.on('pointerover', () => swatch.setScale(1.15));
-      swatch.on('pointerout', () => swatch.setScale(1));
-      this.colorSwatches.push({ swatch, border });
+      bg.on('pointerover', () => bg.setFillStyle(0x1a1a33));
+      bg.on('pointerout', () => bg.setFillStyle(0x111122));
+
+      this.classCards.push({ id: cls.id, border });
     });
   }
 
@@ -141,23 +142,18 @@ export class JoinScene extends Phaser.Scene {
     this.add.rectangle(cx, y, 200, 36, 0x111111);
     this.add.rectangle(cx, y, 202, 38, 0x333333);
     this.roomCodeText = this.add.text(cx, y, '______', {
-      fontSize: '22px', fill: '#666', fontFamily: 'monospace', letterSpacing: 8
+      fontSize: '22px', fill: '#666', fontFamily: 'monospace', letterSpacing: 8,
     }).setOrigin(0.5);
-
     this.input.keyboard.on('keydown', (e) => {
       if (e.key === 'Enter' && this.roomCodeValue.length === 6) {
         const name = this.nameValue?.trim() || 'Player';
-        const color = this.selectedColor || COLORS[0];
-        this._joinRoom(this.roomCodeValue, name, color);
+        this._joinRoom(this.roomCodeValue, name, this.selectedClass || CLASS_LIST[0].id);
         return;
       }
-      if (e.key === 'Backspace') {
-        this.roomCodeValue = this.roomCodeValue.slice(0, -1);
-      } else if (e.key.length === 1 && /[A-Za-z0-9]/.test(e.key) && this.roomCodeValue.length < 6) {
+      if (e.key === 'Backspace') this.roomCodeValue = this.roomCodeValue.slice(0, -1);
+      else if (e.key.length === 1 && /[A-Za-z0-9]/.test(e.key) && this.roomCodeValue.length < 6)
         this.roomCodeValue += e.key.toUpperCase();
-      }
-      const display = this.roomCodeValue.padEnd(6, '_');
-      this.roomCodeText.setText(display);
+      this.roomCodeText.setText(this.roomCodeValue.padEnd(6, '_'));
       this.roomCodeText.setStyle({ fill: this.roomCodeValue ? '#ffffff' : '#666' });
     });
   }
@@ -166,7 +162,7 @@ export class JoinScene extends Phaser.Scene {
     const btn = this.add.rectangle(cx, y, 200, 44, 0x222222).setInteractive();
     this.add.rectangle(cx, y, 202, 46, 0x00ffcc).setDepth(-1);
     const text = this.add.text(cx, y, label, {
-      fontSize: '18px', fill: '#00ffcc', fontFamily: 'monospace', fontStyle: 'bold'
+      fontSize: '18px', fill: '#00ffcc', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5);
     btn.on('pointerover', () => { btn.setFillStyle(0x00ffcc); text.setStyle({ fill: '#000000' }); });
     btn.on('pointerout', () => { btn.setFillStyle(0x222222); text.setStyle({ fill: '#00ffcc' }); });
@@ -177,37 +173,29 @@ export class JoinScene extends Phaser.Scene {
     this.nameValue = DEV_PLAYER.name;
     this.nameText.setText(this.nameValue);
     this.nameText.setStyle({ fill: '#ffffff' });
-    const idx = COLORS.indexOf(DEV_PLAYER.color);
-    if (idx !== -1) {
-      this.selectedColor = DEV_PLAYER.color;
-      this.colorSwatches.forEach((s, j) => s.border.setAlpha(j === idx ? 1 : 0));
-    }
   }
 
   _getOrCreateClientId() {
     let id = sessionStorage.getItem('pong_client_id');
-    if (!id) {
-      id = crypto.randomUUID();
-      sessionStorage.setItem('pong_client_id', id);
-    }
+    if (!id) { id = crypto.randomUUID(); sessionStorage.setItem('pong_client_id', id); }
     return id;
   }
 
-  _createRoom(name, color) {
+  _createRoom(name, paddleClass) {
     const clientId = this._getOrCreateClientId();
-    socket.emit('createRoom', { name, color, clientId }, (res) => {
+    socket.emit('createRoom', { name, paddleClass, clientId }, (res) => {
       if (res.error) { console.error(res.error); return; }
       sessionStorage.setItem('pong_room_id', res.roomId);
-      this.scene.start('LobbyScene', { ...res, name, color });
+      this.scene.start('LobbyScene', { ...res, name });
     });
   }
 
-  _joinRoom(roomId, name, color) {
+  _joinRoom(roomId, name, paddleClass) {
     const clientId = this._getOrCreateClientId();
-    socket.emit('joinRoom', { roomId, name, color, clientId }, (res) => {
+    socket.emit('joinRoom', { roomId, name, paddleClass, clientId }, (res) => {
       if (res.error) { alert(res.error); return; }
       sessionStorage.setItem('pong_room_id', res.roomId);
-      this.scene.start('LobbyScene', { ...res, name, color });
+      this.scene.start('LobbyScene', { ...res, name });
     });
   }
 

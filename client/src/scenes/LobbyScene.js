@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { socket } from '../socket.js';
+import { CLASS_LIST } from '@shared/classes.js';
 
 export class LobbyScene extends Phaser.Scene {
   constructor() { super('LobbyScene'); }
@@ -14,6 +15,8 @@ export class LobbyScene extends Phaser.Scene {
     this.players = data.lobby?.players || [];
     this.returnedCount = 0;
     this.totalPlayers = 0;
+    this.myPaddleClass = null;
+    this.classCardBorders = [];
   }
 
   create() {
@@ -21,6 +24,8 @@ export class LobbyScene extends Phaser.Scene {
     this._drawHeader();
     this._drawShareInfo();
     this._drawPlayerList();
+    this._initMyClass();
+    this._drawClassPicker();
     if (this.isOwner) this._drawSettingsPanel();
     this._drawStartButton();
     this._registerSocketEvents();
@@ -46,8 +51,8 @@ export class LobbyScene extends Phaser.Scene {
       fontSize: '14px', fill: '#00ffcc', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5);
 
-    const btn = this.add.rectangle(cx + 80, 72, 130, 28, 0x003322).setInteractive();
     this.add.rectangle(cx + 80, 72, 132, 30, 0x00ffcc);
+    const btn = this.add.rectangle(cx + 80, 72, 130, 28, 0x003322).setInteractive();
     const btnText = this.add.text(cx + 80, 72, 'COPY LINK', {
       fontSize: '13px', fill: '#00ffcc', fontFamily: 'monospace', fontStyle: 'bold',
     }).setOrigin(0.5);
@@ -75,10 +80,70 @@ export class LobbyScene extends Phaser.Scene {
       this.playerListContainer.add(this.add.text(36, y + 8, p.name, {
         fontSize: '16px', fill: '#ffffff', fontFamily: 'monospace'
       }));
+      const clsCfg = CLASS_LIST.find(c => c.id === p.paddleClass);
+      if (clsCfg) {
+        this.playerListContainer.add(this.add.text(178, y + 10, clsCfg.name, {
+          fontSize: '11px', fill: clsCfg.color, fontFamily: 'monospace',
+        }));
+      }
       if (p.id === this.lobby?.owner) {
         this.playerListContainer.add(this.add.text(256, y + 8, 'HOST', {
           fontSize: '12px', fill: '#ffaa00', fontFamily: 'monospace'
         }));
+      }
+    });
+  }
+
+  _initMyClass() {
+    const me = this.players.find(p => p.id === socket.id);
+    this.myPaddleClass = me?.paddleClass || 'blue';
+  }
+
+  _drawClassPicker() {
+    const cardW = 110, cardH = 44, gap = 10;
+    const startX = 40;
+    const labelY = 402;
+    const cardY = labelY + 20 + cardH / 2;
+
+    this.add.text(startX, labelY, 'YOUR CLASS', {
+      fontSize: '12px', fill: '#446666', fontFamily: 'monospace',
+    });
+
+    this.classCardBorders = [];
+    CLASS_LIST.forEach((cls, i) => {
+      const cx = startX + i * (cardW + gap) + cardW / 2;
+      const colorInt = Phaser.Display.Color.HexStringToColor(cls.color).color;
+      const isSelected = cls.id === this.myPaddleClass;
+
+      const border = this.add.rectangle(cx, cardY, cardW + 4, cardH + 4, colorInt)
+        .setAlpha(isSelected ? 1 : 0.25);
+      const bg = this.add.rectangle(cx, cardY, cardW, cardH, 0x0a1a1a).setInteractive();
+
+      this.add.text(cx, cardY - 10, cls.name.toUpperCase(), {
+        fontSize: '13px', fill: cls.color, fontFamily: 'monospace', fontStyle: 'bold',
+      }).setOrigin(0.5);
+      this.add.text(cx, cardY + 6, cls.description.split(';')[0].split(',')[0], {
+        fontSize: '9px', fill: '#888888', fontFamily: 'monospace',
+        wordWrap: { width: cardW - 10 },
+      }).setOrigin(0.5);
+
+      bg.on('pointerover', () => bg.setFillStyle(0x1a1a33));
+      bg.on('pointerout', () => bg.setFillStyle(0x0a1a1a));
+      bg.on('pointerdown', () => {
+        if (cls.id === this.myPaddleClass) return;
+        this.myPaddleClass = cls.id;
+        socket.emit('changeClass', { paddleClass: cls.id });
+        this._refreshClassPicker();
+      });
+
+      this.classCardBorders.push(border);
+    });
+  }
+
+  _refreshClassPicker() {
+    CLASS_LIST.forEach((cls, i) => {
+      if (this.classCardBorders[i]) {
+        this.classCardBorders[i].setAlpha(cls.id === this.myPaddleClass ? 1 : 0.25);
       }
     });
   }
@@ -102,7 +167,7 @@ export class LobbyScene extends Phaser.Scene {
       const y = 118 + i * 42;
       this.add.text(panelX, y, f.label, { fontSize: '13px', fill: '#aaaaaa', fontFamily: 'monospace' });
       const val = this.settings[f.key] ?? 0;
-      const valText = this.add.text(panelX + 280, y, this._fmt(val), {
+      const valText = this.add.text(panelX + 300, y, this._fmt(val), {
         fontSize: '14px', fill: '#00ffcc', fontFamily: 'monospace'
       }).setOrigin(1, 0);
 
@@ -138,8 +203,8 @@ export class LobbyScene extends Phaser.Scene {
 
     const cx = this.scale.width / 2;
     const cy = this.scale.height - 60;
+    this.add.rectangle(cx, cy, 224, 52, 0x00ffcc);
     const btn = this.add.rectangle(cx, cy, 220, 48, 0x003322).setInteractive();
-    const border = this.add.rectangle(cx, cy, 224, 52, 0x00ffcc);
     const text = this.add.text(cx, cy, 'START GAME', {
       fontSize: '22px', fill: '#00ffcc', fontFamily: 'monospace', fontStyle: 'bold'
     }).setOrigin(0.5);
@@ -158,6 +223,11 @@ export class LobbyScene extends Phaser.Scene {
       this.lobby = lobby;
       this.players = lobby.players;
       this.settings = lobby.settings;
+      const me = this.players.find(p => p.id === socket.id);
+      if (me && me.paddleClass !== this.myPaddleClass) {
+        this.myPaddleClass = me.paddleClass;
+        this._refreshClassPicker();
+      }
       this._drawPlayerList();
     });
 
