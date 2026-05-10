@@ -1,4 +1,4 @@
-import { ARENA_RADIUS, BALL_RADIUS, GOAL_HALF_ANGLE } from './constants.js';
+import { ARENA_RADIUS, BALL_RADIUS, PADDLE_THICKNESS, PADDLE_INSET } from './constants.js';
 
 export function normalizeAngle(a) {
   return ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
@@ -17,17 +17,56 @@ export function angleInSegment(angle, start, end) {
   return angle >= start || angle <= end;
 }
 
+const SUBSTEP_COUNT = 16;
+const SUBSTEP_THRESHOLD = 80;
+
 export function stepBall(ball, dt) {
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
 }
 
+export function stepBallWithCollision(ball, dt, players) {
+  const r = Math.sqrt(ball.x * ball.x + ball.y * ball.y);
+
+  if (r + BALL_RADIUS >= ARENA_RADIUS) {
+    const result = checkWallCollision(ball, players);
+    if (result) return result;
+  }
+
+  if (r < ARENA_RADIUS - BALL_RADIUS - SUBSTEP_THRESHOLD) {
+    stepBall(ball, dt);
+    return null;
+  }
+
+  const subDt = dt / SUBSTEP_COUNT;
+  for (let i = 0; i < SUBSTEP_COUNT; i++) {
+    stepBall(ball, subDt);
+    const result = checkWallCollision(ball, players);
+    if (result) return result;
+  }
+  return null;
+}
+
 export function checkWallCollision(ball, players) {
   const dist = Math.sqrt(ball.x * ball.x + ball.y * ball.y);
-  if (dist + BALL_RADIUS < ARENA_RADIUS) return null;
-
   const hitAngle = Math.atan2(ball.y, ball.x);
   const normAngle = normalizeAngle(hitAngle);
+
+  // Check rect (paddle) collisions for all non-eliminated players
+  for (const player of players) {
+    if (player.eliminated) continue;
+    const result = checkRectCollision(ball, player);
+    if (result) return result;
+  }
+
+  if (dist + BALL_RADIUS < ARENA_RADIUS) return null;
+
+  // Ball only reaches here if it passed through all paddles (goal or stone wall)
+  const radialDot = ball.vx * Math.cos(hitAngle) + ball.vy * Math.sin(hitAngle);
+  if (radialDot <= 0) {
+    snapInsideArena(ball);
+    return null;
+  }
 
   for (const player of players) {
     if (!angleInSegment(normAngle, player.goalStart, player.goalEnd)) continue;
@@ -38,39 +77,91 @@ export function checkWallCollision(ball, players) {
       return { type: 'stone', playerId: player.id };
     }
 
-    const paddleMid = normalizeAngle(player.paddleAngle);
-    const halfPaddle = player.paddleHalfWidth;
-    if (angleInSegment(normAngle, paddleMid - halfPaddle, paddleMid + halfPaddle)) {
-      reflectOffArc(ball, hitAngle, player.paddleTilt);
-      snapInsideArena(ball);
-      return { type: 'paddle', playerId: player.id };
+    // Goal only when ball has traveled past the paddle back face
+    const goalDepth = player.paddleHalfWidth * ARENA_RADIUS + PADDLE_THICKNESS / 2;
+    if (dist >= ARENA_RADIUS + goalDepth) {
+      return { type: 'goal', playerId: player.id };
     }
 
-    return { type: 'goal', playerId: player.id };
+    // Ball is between wall and goal line — let it continue outward
+    return null;
   }
 
-  // Not in any player's goal zone — stone wall
+  // Stone wall between goals
   reflectOffArcRandom(ball, hitAngle, 0);
   snapInsideArena(ball);
   return { type: 'stone', playerId: null };
 }
 
-function reflectOffArc(ball, hitAngle, tiltRad) {
-  const nx = Math.cos(hitAngle + tiltRad);
-  const ny = Math.sin(hitAngle + tiltRad);
-  const dot = ball.vx * nx + ball.vy * ny;
-  ball.vx -= 2 * dot * nx;
-  ball.vy -= 2 * dot * ny;
+function checkRectCollision(ball, player) {
+  const { paddleAngle, paddleHalfWidth, paddleTilt } = player;
+  const halfThick = PADDLE_THICKNESS / 2;
+
+  const R = ARENA_RADIUS - PADDLE_INSET;
+  const Mx = R * Math.cos(paddleHalfWidth) * Math.cos(paddleAngle);
+  const My = R * Math.cos(paddleHalfWidth) * Math.sin(paddleAngle);
+
+  // Outward normal (toward wall) and tangent (along paddle width)
+  const nx = Math.cos(paddleAngle + paddleTilt);
+  const ny = Math.sin(paddleAngle + paddleTilt);
+  const tx = -Math.sin(paddleAngle + paddleTilt);
+  const ty =  Math.cos(paddleAngle + paddleTilt);
+
+  const halfLen = R * Math.sin(paddleHalfWidth);
+
+  // 4 edges: center offset from rect center, outward normal, halfspan along edge tangent
+  const edges = [
+    { cox: -nx * halfThick, coy: -ny * halfThick, enx: -nx, eny: -ny, span: halfLen   }, // front (toward center)
+    { cox:  nx * halfThick, coy:  ny * halfThick, enx:  nx, eny:  ny, span: halfLen   }, // back  (toward wall)
+    { cox: -tx * halfLen,   coy: -ty * halfLen,   enx: -tx, eny: -ty, span: halfThick }, // left cap
+    { cox:  tx * halfLen,   coy:  ty * halfLen,   enx:  tx, eny:  ty, span: halfThick }, // right cap
+  ];
+
+  for (const e of edges) {
+    const ex = Mx + e.cox;
+    const ey = My + e.coy;
+
+    // Signed distance: positive = ball is outside the rectangle on this face
+    const d = (ball.x - ex) * e.enx + (ball.y - ey) * e.eny;
+    if (d < -BALL_RADIUS || d > BALL_RADIUS) continue;
+
+    const velDot = ball.vx * e.enx + ball.vy * e.eny;
+    if (velDot >= 0) continue; // moving away from this face
+
+    // Check projection within the edge's halfspan (edge tangent = rotate normal 90°)
+    const etx = -e.eny;
+    const ety =  e.enx;
+    const proj = (ball.x - ex) * etx + (ball.y - ey) * ety;
+    if (Math.abs(proj) > e.span) continue;
+
+    // Reflect off this face's normal
+    ball.vx -= 2 * velDot * e.enx;
+    ball.vy -= 2 * velDot * e.eny;
+
+    // Push ball flush to the outside of this face
+    ball.x += e.enx * (BALL_RADIUS - d);
+    ball.y += e.eny * (BALL_RADIUS - d);
+
+    return { type: 'paddle', playerId: player.id };
+  }
+
+  return null;
 }
 
 function reflectOffArcRandom(ball, hitAngle, tiltRad) {
-  const jitter = (Math.random() - 0.5) * 0.18; // ±~5.2°
-  reflectOffArc(ball, hitAngle, tiltRad + jitter);
+  const jitter = (Math.random() - 0.5) * 0.18;
+  const nx = Math.cos(hitAngle + tiltRad + jitter);
+  const ny = Math.sin(hitAngle + tiltRad + jitter);
+  const dot = ball.vx * nx + ball.vy * ny;
+  if (dot > 0) {
+    ball.vx -= 2 * dot * nx;
+    ball.vy -= 2 * dot * ny;
+  }
 }
 
 function snapInsideArena(ball) {
   const dist = Math.sqrt(ball.x * ball.x + ball.y * ball.y);
-  const max = ARENA_RADIUS - BALL_RADIUS - 1;
+  const max = ARENA_RADIUS - BALL_RADIUS - 2;
   if (dist > max) {
     const scale = max / dist;
     ball.x *= scale;

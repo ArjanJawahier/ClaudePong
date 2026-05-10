@@ -1,5 +1,5 @@
 import { GameState } from './GameState.js';
-import { TICK_RATE, DISCONNECT_GRACE_MS, DEFAULTS } from './constants.js';
+import { TICK_RATE, DISCONNECT_GRACE_MS, DEFAULTS, LIMITS } from './constants.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -17,12 +17,19 @@ export class Room {
 
   setIo(io) { this.io = io; }
 
-  addPlayer(socketId, name, color) {
-    this.players.set(socketId, { id: socketId, name, color, connected: true });
+  addPlayer(socketId, clientId, name, color) {
+    this.players.set(socketId, { id: socketId, clientId, name, color, connected: true });
   }
 
   removePlayer(socketId) {
     this.players.delete(socketId);
+  }
+
+  findPlayerByClientId(clientId) {
+    for (const [socketId, player] of this.players) {
+      if (player.clientId === clientId) return { socketId, player };
+    }
+    return null;
   }
 
   handleDisconnect(socketId) {
@@ -46,13 +53,27 @@ export class Room {
     }
   }
 
-  handleReconnect(socketId) {
-    const player = this.players.get(socketId);
-    if (!player) return;
+  handleReconnect(oldSocketId, newSocketId) {
+    const player = this.players.get(oldSocketId);
+    if (!player) return false;
+
+    this.players.delete(oldSocketId);
+    player.id = newSocketId;
     player.connected = true;
-    const timer = this.disconnectTimers.get(socketId);
-    if (timer) { clearTimeout(timer); this.disconnectTimers.delete(socketId); }
-    this.broadcast('playerReconnected', { playerId: socketId });
+    this.players.set(newSocketId, player);
+
+    const timer = this.disconnectTimers.get(oldSocketId);
+    if (timer) { clearTimeout(timer); this.disconnectTimers.delete(oldSocketId); }
+
+    if (this.ownerSocketId === oldSocketId) this.ownerSocketId = newSocketId;
+
+    if (this.game) {
+      const gp = this.game.players.find(p => p.id === oldSocketId);
+      if (gp) gp.id = newSocketId;
+    }
+
+    this.broadcast('playerReconnected', { playerId: newSocketId });
+    return true;
   }
 
   _eliminateDisconnected(socketId) {
@@ -80,10 +101,12 @@ export class Room {
       this.game.tick(dt);
 
       if (this.game.events.length > 0) {
-        this.broadcast('events', this.game.events);
-        const over = this.game.events.find(e => e.type === 'gameOver');
-        if (over) {
-          this._handleGameOver(over);
+        const gameOver = this.game.events.find(e => e.type === 'gameOver');
+        const eventsToSend = this.game.events.filter(e => e.type !== 'gameOver');
+        if (eventsToSend.length > 0) this.broadcast('events', eventsToSend);
+        if (gameOver) {
+          this._handleGameOver(gameOver);
+          return;
         }
       }
 
@@ -119,9 +142,7 @@ export class Room {
       this.game = null;
       for (const p of this.players.values()) p.returnedToLobby = false;
     }
-    // Send lobby snapshot directly to the returning player so they can navigate immediately
     this.io.to(socketId).emit('youReturnedToLobby', this.lobbySnapshot());
-    // Update everyone's lobby view
     this.broadcast('lobbyUpdate', this.lobbySnapshot());
   }
 
@@ -130,7 +151,12 @@ export class Room {
   }
 
   updateSettings(settings) {
-    this.settings = { ...this.settings, ...settings };
+    for (const [key, value] of Object.entries(settings)) {
+      const limits = LIMITS[key];
+      if (!limits) continue;
+      const [min, max] = limits;
+      this.settings[key] = Math.max(min, Math.min(max, Number(value) || min));
+    }
     this.broadcast('settingsUpdate', this.settings);
   }
 

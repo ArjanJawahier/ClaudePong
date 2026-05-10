@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { socket } from '../socket.js';
+import { DEV_PLAYER } from '@shared/dev.config.js';
 
 const COLORS = ['#ff4444','#44aaff','#44ff88','#ffaa00','#ff44ff','#00ffff','#ff8844','#88ff44'];
 
@@ -8,6 +9,28 @@ export class JoinScene extends Phaser.Scene {
 
   create() {
     socket.connect();
+
+    const storedRoomId = sessionStorage.getItem('pong_room_id');
+    const storedClientId = sessionStorage.getItem('pong_client_id');
+    if (storedRoomId && storedClientId) {
+      socket.emit('rejoinRoom', { roomId: storedRoomId, clientId: storedClientId }, (res) => {
+        if (!res.error) {
+          if (res.gameInProgress) {
+            this.scene.start('GameScene', {
+              roomId: res.roomId,
+              isOwner: res.isOwner,
+              myId: socket.id,
+              settings: res.settings,
+              players: res.players,
+            });
+          } else {
+            this.scene.start('LobbyScene', { ...res });
+          }
+          return;
+        }
+        sessionStorage.removeItem('pong_room_id');
+      });
+    }
 
     const cx = this.scale.width / 2;
     const cy = this.scale.height / 2;
@@ -23,6 +46,7 @@ export class JoinScene extends Phaser.Scene {
 
     this._createNameInput(cx, cy - 80);
     this._createColorPicker(cx, cy + 20);
+    if (import.meta.env.DEV) this._applyDevDefaults();
 
     const btnText = isJoining ? 'JOIN GAME' : 'CREATE ROOM';
     const btn = this._createButton(cx, cy + 140, btnText);
@@ -149,16 +173,40 @@ export class JoinScene extends Phaser.Scene {
     return btn;
   }
 
+  _applyDevDefaults() {
+    this.nameValue = DEV_PLAYER.name;
+    this.nameText.setText(this.nameValue);
+    this.nameText.setStyle({ fill: '#ffffff' });
+    const idx = COLORS.indexOf(DEV_PLAYER.color);
+    if (idx !== -1) {
+      this.selectedColor = DEV_PLAYER.color;
+      this.colorSwatches.forEach((s, j) => s.border.setAlpha(j === idx ? 1 : 0));
+    }
+  }
+
+  _getOrCreateClientId() {
+    let id = sessionStorage.getItem('pong_client_id');
+    if (!id) {
+      id = crypto.randomUUID();
+      sessionStorage.setItem('pong_client_id', id);
+    }
+    return id;
+  }
+
   _createRoom(name, color) {
-    socket.emit('createRoom', { name, color }, (res) => {
+    const clientId = this._getOrCreateClientId();
+    socket.emit('createRoom', { name, color, clientId }, (res) => {
       if (res.error) { console.error(res.error); return; }
+      sessionStorage.setItem('pong_room_id', res.roomId);
       this.scene.start('LobbyScene', { ...res, name, color });
     });
   }
 
   _joinRoom(roomId, name, color) {
-    socket.emit('joinRoom', { roomId, name, color }, (res) => {
+    const clientId = this._getOrCreateClientId();
+    socket.emit('joinRoom', { roomId, name, color, clientId }, (res) => {
       if (res.error) { alert(res.error); return; }
+      sessionStorage.setItem('pong_room_id', res.roomId);
       this.scene.start('LobbyScene', { ...res, name, color });
     });
   }

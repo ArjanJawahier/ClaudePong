@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install *)",
+      "Bash(node --check server.js)",
+      "Bash(node --check game/Room.js)",
+      "Bash(node --check game/GameState.js)",
+      "Bash(node --check game/Physics.js)",
+      "Bash(npx vite *)",
+      "Bash(node --check game/constants.js)"
+    ]
+  }
+}

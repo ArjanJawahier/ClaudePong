@@ -13,18 +13,12 @@ const rooms = new Map();
 
 function generateRoomId() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let id = '';
-  for (let i = 0; i < 6; i++) id += chars[Math.floor(Math.random() * chars.length)];
-  return id;
-}
-
-function getOrCreateRoom(roomId, ownerSocketId) {
-  if (!rooms.has(roomId)) {
-    const room = new Room(roomId, ownerSocketId);
-    room.setIo(io);
-    rooms.set(roomId, room);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    let id = '';
+    for (let i = 0; i < 6; i++) id += chars[Math.floor(Math.random() * chars.length)];
+    if (!rooms.has(id)) return id;
   }
-  return rooms.get(roomId);
+  throw new Error('Could not generate unique room ID');
 }
 
 app.get('/health', (_, res) => res.json({ ok: true }));
@@ -33,29 +27,65 @@ io.on('connection', (socket) => {
   console.log('connect', socket.id);
   let currentRoomId = null;
 
-  socket.on('createRoom', ({ name, color }, cb) => {
-    const roomId = generateRoomId();
-    const room = getOrCreateRoom(roomId, socket.id);
-    room.addPlayer(socket.id, name, color);
+  socket.on('createRoom', ({ name, color, clientId }, cb) => {
+    let roomId;
+    try { roomId = generateRoomId(); } catch { return cb({ error: 'Server busy, try again' }); }
+    const room = new Room(roomId, socket.id);
+    room.setIo(io);
+    rooms.set(roomId, room);
+    room.addPlayer(socket.id, clientId, name, color);
     socket.join(roomId);
     currentRoomId = roomId;
     cb({ roomId, isOwner: true, lobby: room.lobbySnapshot() });
     console.log(`Room created: ${roomId} by ${name}`);
   });
 
-  socket.on('joinRoom', ({ roomId, name, color }, cb) => {
-    const room = rooms.get(roomId);
-    if (!room) return cb({ error: 'Room not found' });
+  socket.on('joinRoom', ({ roomId, name, color, clientId }, cb) => {
+    let room = rooms.get(roomId);
+    if (!room) {
+      if (process.env.NODE_ENV === 'production') return cb({ error: 'Room not found' });
+      room = new Room(roomId, socket.id);
+      room.setIo(io);
+      rooms.set(roomId, room);
+    }
     if (room.game && room.game.phase !== 'ended') return cb({ error: 'Game already in progress' });
     if (room.players.size >= 16) return cb({ error: 'Room full' });
 
-    room.addPlayer(socket.id, name, color);
+    room.addPlayer(socket.id, clientId, name, color);
     socket.join(roomId);
     currentRoomId = roomId;
     const isOwner = socket.id === room.ownerSocketId;
     cb({ roomId, isOwner, lobby: room.lobbySnapshot() });
     room.broadcast('lobbyUpdate', room.lobbySnapshot());
     console.log(`${name} joined room ${roomId}`);
+  });
+
+  socket.on('rejoinRoom', ({ roomId, clientId }, cb) => {
+    const room = rooms.get(roomId);
+    if (!room) return cb({ error: 'Room not found' });
+    const found = room.findPlayerByClientId(clientId);
+    if (!found) return cb({ error: 'Player not found' });
+
+    const { socketId: oldSocketId, player } = found;
+    room.handleReconnect(oldSocketId, socket.id);
+    socket.join(roomId);
+    currentRoomId = roomId;
+    const isOwner = socket.id === room.ownerSocketId;
+
+    const response = {
+      roomId,
+      isOwner,
+      name: player.name,
+      color: player.color,
+      lobby: room.lobbySnapshot(),
+    };
+    if (room.game && room.game.phase !== 'ended') {
+      response.gameInProgress = true;
+      response.settings = room.settings;
+      response.players = room.game.players.map(p => ({ id: p.id, name: p.name, color: p.color }));
+    }
+    cb(response);
+    console.log(`${player.name} rejoined room ${roomId}`);
   });
 
   socket.on('updateSettings', (settings) => {
@@ -67,8 +97,12 @@ io.on('connection', (socket) => {
   socket.on('startGame', () => {
     const room = rooms.get(currentRoomId);
     if (!room || socket.id !== room.ownerSocketId) return;
-    if (room.players.size < 2) return;
+    const minPlayers = process.env.NODE_ENV === 'production' ? 2 : 1;
+    if (room.players.size < minPlayers) return;
+    const addedBot = process.env.NODE_ENV !== 'production' && room.players.size === 1;
+    if (addedBot) room.addPlayer('bot-dummy', 'bot-dummy', 'BOT', '#888888');
     room.startGame();
+    if (addedBot) room.removePlayer('bot-dummy');
   });
 
   socket.on('input', (input) => {

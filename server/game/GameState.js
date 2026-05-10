@@ -1,21 +1,8 @@
-import { normalizeAngle, stepBall, checkWallCollision } from './Physics.js';
+import { stepBallWithCollision } from './Physics.js';
 import {
-  TICK_RATE, ARENA_RADIUS, BALL_RADIUS, BALL_RESPAWN_DELAY_MS,
+  ARENA_RADIUS, BALL_RESPAWN_DELAY_MS,
   BALL_STAGGER_DELAY_MS, COUNTDOWN_SECONDS, SPEED_TICK_INTERVAL_MS, DEFAULTS, GOAL_HALF_ANGLE
 } from './constants.js';
-
-let nextBallId = 1;
-
-function makeBall(speed) {
-  const angle = Math.random() * Math.PI * 2;
-  return {
-    id: nextBallId++,
-    x: 0, y: 0,
-    vx: Math.cos(angle) * speed,
-    vy: Math.sin(angle) * speed,
-    active: true,
-  };
-}
 
 export class GameState {
   constructor(settings, playerList) {
@@ -24,8 +11,10 @@ export class GameState {
     this.countdownValue = COUNTDOWN_SECONDS;
     this.countdownTimer = 0;
     this.balls = [];
+    this._nextBallId = 1;
     this.ballSpawnQueue = 0;
     this.ballSpawnTimer = 0;
+    this.respawnQueue = [];
     this.speedMultiplier = 1.0;
     this.speedTimer = 0;
     this.events = [];
@@ -39,10 +28,7 @@ export class GameState {
       const goalCenter = i * (Math.PI * 2 / playerList.length);
       const goalStart = goalCenter - GOAL_HALF_ANGLE;
       const goalEnd = goalCenter + GOAL_HALF_ANGLE;
-      const paddleHalfAngle = Math.min(
-        (this.settings.paddleWidth / ARENA_RADIUS) / 2,
-        GOAL_HALF_ANGLE * 0.92,
-      );
+      const paddleHalfAngle = (this.settings.paddleWidth / ARENA_RADIUS) / 2;
       this.stats.goalsByPlayer[p.id] = 0;
       return {
         id: p.id,
@@ -62,6 +48,17 @@ export class GameState {
     });
   }
 
+  _makeBall(speed) {
+    const angle = Math.random() * Math.PI * 2;
+    return {
+      id: this._nextBallId++,
+      x: 0, y: 0,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      active: true,
+    };
+  }
+
   tick(dt) {
     this.events = [];
 
@@ -74,6 +71,7 @@ export class GameState {
     this._tickSpeed(dt);
     this._tickPaddles(dt);
     this._tickBallSpawn(dt);
+    this._tickRespawns();
     this._tickBalls(dt);
     this._checkWinner();
   }
@@ -107,8 +105,8 @@ export class GameState {
     for (const p of this.players) {
       if (p.eliminated) continue;
       let delta = 0;
-      if (p.input.left) delta -= angularSpeed * dt;
-      if (p.input.right) delta += angularSpeed * dt;
+      if (p.input.left) delta += angularSpeed * dt;
+      if (p.input.right) delta -= angularSpeed * dt;
       if (delta !== 0) {
         const half = p.paddleHalfWidth;
         const min = p.goalStart + half;
@@ -123,11 +121,25 @@ export class GameState {
     this.ballSpawnTimer -= dt * 1000;
     if (this.ballSpawnTimer <= 0) {
       const speed = this.settings.ballSpeed * this.speedMultiplier;
-      this.balls.push(makeBall(speed));
+      const ball = this._makeBall(speed);
+      this.balls.push(ball);
       this.ballSpawnQueue--;
       this.ballSpawnTimer = BALL_STAGGER_DELAY_MS;
-      this.events.push({ type: 'ballSpawn', ballId: this.balls[this.balls.length - 1].id });
+      this.events.push({ type: 'ballSpawn', ballId: ball.id });
     }
+  }
+
+  _tickRespawns() {
+    const now = Date.now();
+    this.respawnQueue = this.respawnQueue.filter(entry => {
+      if (now < entry.spawnAt) return true;
+      this.balls = this.balls.filter(b => b.id !== entry.deadBallId);
+      const speed = this.settings.ballSpeed * this.speedMultiplier;
+      const newBall = this._makeBall(speed);
+      this.balls.push(newBall);
+      this.events.push({ type: 'ballSpawn', ballId: newBall.id });
+      return false;
+    });
   }
 
   _tickBalls(dt) {
@@ -140,8 +152,7 @@ export class GameState {
         ball.vx *= scale;
         ball.vy *= scale;
       }
-      stepBall(ball, dt);
-      const result = checkWallCollision(ball, this.players);
+      const result = stepBallWithCollision(ball, dt, this.players);
       if (!result) continue;
 
       if (result.type === 'goal') {
@@ -168,14 +179,7 @@ export class GameState {
 
     ball.active = false;
     this.events.push({ type: 'ballDespawn', ballId: ball.id });
-
-    setTimeout(() => {
-      const speed = this.settings.ballSpeed * this.speedMultiplier;
-      const newBall = makeBall(speed);
-      this.balls = this.balls.filter(b => b.id !== ball.id);
-      this.balls.push(newBall);
-      this.events.push({ type: 'ballSpawn', ballId: newBall.id });
-    }, BALL_RESPAWN_DELAY_MS);
+    this.respawnQueue.push({ deadBallId: ball.id, spawnAt: Date.now() + BALL_RESPAWN_DELAY_MS });
   }
 
   _checkWinner() {
@@ -203,11 +207,11 @@ export class GameState {
   applyInput(playerId, input) {
     const p = this.players.find(pl => pl.id === playerId);
     if (!p || p.eliminated) return;
-    if (input.left !== undefined) p.input.left = input.left;
-    if (input.right !== undefined) p.input.right = input.right;
+    if (input.left !== undefined) p.input.left = !!input.left;
+    if (input.right !== undefined) p.input.right = !!input.right;
     if (input.tilt !== undefined) {
       const maxTilt = (this.settings.maxPaddleTilt * Math.PI) / 180;
-      p.paddleTilt = Math.max(-maxTilt, Math.min(maxTilt, input.tilt));
+      p.paddleTilt = Math.max(-maxTilt, Math.min(maxTilt, Number(input.tilt) || 0));
     }
   }
 

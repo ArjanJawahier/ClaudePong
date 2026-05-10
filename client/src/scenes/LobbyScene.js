@@ -147,7 +147,8 @@ export class LobbyScene extends Phaser.Scene {
     btn.on('pointerover', () => { btn.setFillStyle(0x00ffcc); text.setStyle({ fill: '#000' }); });
     btn.on('pointerout', () => { btn.setFillStyle(0x003322); text.setStyle({ fill: '#00ffcc' }); });
     btn.on('pointerdown', () => {
-      if (this.players.length < 2) { alert('Need at least 2 players!'); return; }
+      const minPlayers = import.meta.env.DEV ? 1 : 2;
+      if (this.players.length < minPlayers) { alert('Need at least 2 players!'); return; }
       socket.emit('startGame');
     });
   }
