@@ -61,16 +61,54 @@ node scripts/open-dev-tabs.mjs
 
 ## Deployment
 
-Build the client:
+This setup hosts the client on Netlify (free) and runs the server on your own machine, exposed to the internet via ngrok.
 
+### One-time setup
+
+1. **Install [ngrok](https://ngrok.com)** and authenticate:
+   ```bash
+   ngrok config add-authtoken <your-token>
+   ```
+
+2. **Install [Netlify CLI](https://docs.netlify.com/cli/get-started/)** and log in:
+   ```bash
+   npm install -g netlify-cli
+   netlify login
+   ```
+
+3. **Create a Netlify site** at [netlify.com](https://netlify.com), then link the client folder to it:
+   ```bash
+   cd client && netlify link
+   ```
+
+### Each session
+
+**Terminal 1 — start the game server:**
 ```bash
-cd client && npm run build
+scripts\start-server.bat
 ```
 
-The `client/dist` folder is a static site. Point the client's `VITE_SERVER_URL` env variable at your server's address before building. The server runs with:
-
+**Terminal 2 — expose it via ngrok:**
 ```bash
-cd server && NODE_ENV=production node server.js
+ngrok http 3001
 ```
 
-Server listens on port 3001 by default (`PORT` env var overrides this).
+**Terminal 3 — build and deploy the client:**
+```bash
+npm run deploy
+```
+
+The deploy script reads the current ngrok URL automatically, bakes it into the client build, and pushes to Netlify. Share the Netlify URL with your friends.
+
+> Re-run `npm run deploy` any time ngrok restarts (the URL changes on each restart with a free account).
+
+### Manual build
+
+If you want to build the client manually against a known server URL:
+
+```bash
+# Windows PowerShell
+$env:VITE_SERVER_URL="https://your-server-url"; cd client; npm run build
+```
+
+The `client/dist` folder is a static site ready to deploy anywhere. The server listens on port `3001` by default (`PORT` env var overrides this).
