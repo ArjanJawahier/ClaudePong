@@ -73,6 +73,8 @@ export class GameState {
       stuck: false,
       stuckPlayerId: null,
       speedMod: 1.0,
+      boomerangOwnerId: null,
+      boomerangAngle: null,
     };
   }
 
@@ -136,6 +138,7 @@ export class GameState {
       if (p.paddleClass === 'blue')        this._tickBlue(p, dtMs);
       else if (p.paddleClass === 'red')    this._tickRed(p, dtMs);
       else if (p.paddleClass === 'purple') this._tickPurple(p, dtMs);
+      else if (p.paddleClass === 'orange') this._tickOrange(p, dtMs);
     }
   }
 
@@ -167,6 +170,18 @@ export class GameState {
       p.abilityActive = false;
       p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
       if (p.stuckBalls.length > 0) this._releaseStuckBalls(p);
+    }
+  }
+
+  _tickOrange(p, dtMs) {
+    const cls = CLASSES.orange;
+    if (p.mb1 && (p.abilityActive || p.abilityTimer >= 500)) {
+      p.abilityActive = true;
+      p.abilityTimer = Math.max(0, p.abilityTimer - dtMs);
+      if (p.abilityTimer === 0) p.abilityActive = false;
+    } else {
+      p.abilityActive = false;
+      p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
     }
   }
 
@@ -279,6 +294,18 @@ export class GameState {
         }
       }
 
+      // Boomerang curve — steer toward owner's wall, preserving speed
+      if (ball.boomerangOwnerId !== null) {
+        const curveFactor = CLASSES.orange.curveFactor;
+        const wx = Math.cos(ball.boomerangAngle);
+        const wy = Math.sin(ball.boomerangAngle);
+        const spd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+        ball.vx += wx * curveFactor * dt;
+        ball.vy += wy * curveFactor * dt;
+        const newSpd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+        if (newSpd > 0 && spd > 0) { ball.vx *= spd / newSpd; ball.vy *= spd / newSpd; }
+      }
+
       // Speed normalization (skipped for slow-zone balls — already handled above)
       if (!inSlowZone) {
         const spd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
@@ -296,6 +323,13 @@ export class GameState {
         const hitter = this.players.find(p => p.id === result.playerId);
         if (hitter && hitter.paddleClass === 'blue' && hitter.abilityActive && hitter.mb1) {
           this._tryStickBall(hitter, ball, result.faceIndex, result.offset);
+        }
+        if (hitter && hitter.paddleClass === 'orange' && hitter.abilityActive) {
+          ball.boomerangOwnerId = hitter.id;
+          ball.boomerangAngle = hitter.goalCenter;
+        } else if (ball.boomerangOwnerId !== null && result.playerId !== ball.boomerangOwnerId) {
+          ball.boomerangOwnerId = null;
+          ball.boomerangAngle = null;
         }
         this.events.push({ type: 'paddleHit', playerId: result.playerId, ballId: ball.id });
       } else {
@@ -348,6 +382,14 @@ export class GameState {
       if (player.paddleClass === 'blue' && player.stuckBalls.length > 0) {
         this._releaseStuckBalls(player);
       }
+      if (player.paddleClass === 'orange') {
+        for (const ball of this.balls) {
+          if (ball.boomerangOwnerId === player.id) {
+            ball.boomerangOwnerId = null;
+            ball.boomerangAngle = null;
+          }
+        }
+      }
     }
 
     ball.active = false;
@@ -398,6 +440,7 @@ export class GameState {
         id: b.id, x: b.x, y: b.y,
         stuck: b.stuck,
         stuckPlayerId: b.stuckPlayerId,
+        boomerangOwnerId: b.boomerangOwnerId,
       })),
       players: this.players.map(p => ({
         id: p.id, name: p.name, color: p.color,

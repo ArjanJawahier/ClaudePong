@@ -101,10 +101,10 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   _drawClassPicker() {
-    const cardW = 110, cardH = 44, gap = 10;
+    const cardW = 110, cardH = 44, gap = 10, cols = 5;
     const startX = 40;
     const labelY = 402;
-    const cardY = labelY + 20 + cardH / 2;
+    const firstCardY = labelY + 20 + cardH / 2;
 
     this.add.text(startX, labelY, 'YOUR CLASS', {
       fontSize: '12px', fill: '#446666', fontFamily: 'monospace',
@@ -112,7 +112,10 @@ export class LobbyScene extends Phaser.Scene {
 
     this.classCardBorders = [];
     CLASS_LIST.forEach((cls, i) => {
-      const cx = startX + i * (cardW + gap) + cardW / 2;
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const cx = startX + col * (cardW + gap) + cardW / 2;
+      const cardY = firstCardY + row * (cardH + gap);
       const colorInt = Phaser.Display.Color.HexStringToColor(cls.color).color;
       const isSelected = cls.id === this.myPaddleClass;
 
@@ -150,7 +153,7 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   _drawSettingsPanel() {
-    const panelX = 420;
+    const panelX = 700;
     this.add.text(panelX, 98, 'SETTINGS', { fontSize: '14px', fill: '#446666', fontFamily: 'monospace' });
 
     const L = LIMITS;

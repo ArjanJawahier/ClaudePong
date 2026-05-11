@@ -94,12 +94,30 @@ export class Room {
     this.broadcast('gameStart', { settings: this.settings, players: playerList });
 
     let last = Date.now();
+    let statsWindow = Date.now();
+    let statsTicks = 0, statsTotalMs = 0, statsMaxMs = 0;
+
     this.tickInterval = setInterval(() => {
       const now = Date.now();
       const dt = (now - last) / 1000;
       last = now;
 
+      const tickStart = Date.now();
       this.game.tick(dt);
+      const tickMs = Date.now() - tickStart;
+
+      statsTicks++;
+      statsTotalMs += tickMs;
+      if (tickMs > statsMaxMs) statsMaxMs = tickMs;
+
+      if (now - statsWindow >= 5000) {
+        const elapsed = now - statsWindow;
+        const tps = (statsTicks / elapsed * 1000).toFixed(1);
+        const avg = (statsTotalMs / statsTicks).toFixed(2);
+        const budget = (1000 / TICK_RATE).toFixed(2);
+        console.log(`[${this.id}] ${tps} tps | tick avg ${avg}ms max ${statsMaxMs}ms (budget ${budget}ms) | ${this.players.size} players`);
+        statsTicks = 0; statsTotalMs = 0; statsMaxMs = 0; statsWindow = now;
+      }
 
       if (this.game.events.length > 0) {
         const gameOver = this.game.events.find(e => e.type === 'gameOver');

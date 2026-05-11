@@ -437,6 +437,9 @@ export class GameScene extends Phaser.Scene {
       if (ball.stuck && ball.stuckPlayerId) {
         const c = this.colorCache.get(ball.stuckPlayerId);
         if (c !== undefined) { glowColor = c; coreColor = c; }
+      } else if (ball.boomerangOwnerId) {
+        glowColor = 0xff8800;
+        coreColor = 0xff8800;
       }
 
       if (this.ballObjects.has(ball.id)) {
