@@ -38,6 +38,11 @@ export class GameScene extends Phaser.Scene {
     // Per-player haze state for Red animation
     this.hazeStates = new Map();    // playerId → { elapsed, duration, expanding, halfWidth }
     this.prevExpanded = new Map();  // playerId → bool
+
+    // Per-ball haze state for Enlarger animation
+    this.ballHazeStates = new Map();  // ballId → { elapsed, duration, growing, fromR, toR }
+    this.prevBallRadius = new Map();  // ballId → prev display radius
+
     this.abilityBar = null;
 
     // Interpolation state
@@ -242,7 +247,7 @@ export class GameScene extends Phaser.Scene {
       const rs = this._interpolateState(alpha);
       this._updateWalls(rs.players);
       this._updatePaddles(rs.players);
-      this._updateEffects(rs.players, delta);
+      this._updateEffects(rs.players, rs.balls, delta);
       this._updateBalls(rs.balls, rs.players);
       this._updateAbilityBar();
     }
@@ -344,7 +349,7 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  _updateEffects(players, delta) {
+  _updateEffects(players, balls, delta) {
     this.effectGfx.clear();
     const { x: cx, y: cy } = this.arenaCenter;
     const R = this.rotationOffset;
@@ -410,6 +415,50 @@ export class GameScene extends Phaser.Scene {
           this.effectGfx.strokePath();
         }
       }
+
+      // Green: stun ring on paddle
+      if (p.stunTimer > 0) {
+        const displayAngle = p.paddleAngle + R;
+        const r = ARENA_RADIUS - PADDLE_INSET * COORD_SCALE;
+        const midDist = Math.cos(p.paddleHalfWidth) * r;
+        const sx = cx + Math.cos(displayAngle) * midDist;
+        const sy = cy + Math.sin(displayAngle) * midDist;
+        const pulse = 0.5 + 0.5 * Math.sin(this.time.now / 120);
+        this.effectGfx.lineStyle(3, 0xffff00, 0.5 + 0.5 * pulse);
+        this.effectGfx.strokeCircle(sx, sy, 18 + pulse * 6);
+      }
+    }
+
+    // Enlarger: ball grow/shrink haze rings
+    const cos = Math.cos(this.rotationOffset);
+    const sin = Math.sin(this.rotationOffset);
+    for (const ball of balls) {
+      const displayR = (ball.radius || BALL_RADIUS) * COORD_SCALE;
+      const prevR = this.prevBallRadius.get(ball.id);
+      if (prevR !== undefined && Math.abs(prevR - displayR) > 0.5) {
+        this.ballHazeStates.set(ball.id, {
+          elapsed: 0,
+          duration: CLASSES.green.hazeDuration,
+          growing: displayR > prevR,
+          fromR: prevR,
+          toR: displayR,
+        });
+      }
+      this.prevBallRadius.set(ball.id, displayR);
+
+      const haze = this.ballHazeStates.get(ball.id);
+      if (haze && haze.elapsed < haze.duration) {
+        haze.elapsed += delta;
+        const t = Math.min(haze.elapsed / haze.duration, 1);
+        const alpha = (1 - t) * 0.75;
+        const bx = cx + (ball.x * cos - ball.y * sin) * COORD_SCALE;
+        const by = cy + (ball.x * sin + ball.y * cos) * COORD_SCALE;
+        const ringR = haze.growing
+          ? haze.toR * (1 + t * 0.5)
+          : haze.fromR * (1 + t * 0.3);
+        this.effectGfx.lineStyle(5, 0x44ff88, alpha);
+        this.effectGfx.strokeCircle(bx, by, ringR);
+      }
     }
   }
 
@@ -440,17 +489,22 @@ export class GameScene extends Phaser.Scene {
       } else if (ball.boomerangOwnerId) {
         glowColor = 0xff8800;
         coreColor = 0xff8800;
+      } else if (ball.growthLevel > 0) {
+        glowColor = 0x44ff88;
+        coreColor = 0x44ff88;
       }
+
+      const displayR = (ball.radius || BALL_RADIUS) * COORD_SCALE;
 
       if (this.ballObjects.has(ball.id)) {
         const obj = this.ballObjects.get(ball.id);
-        obj.glow1.setPosition(bx, by).setFillStyle(glowColor);
-        obj.glow2.setPosition(bx, by).setFillStyle(glowColor);
-        obj.core.setPosition(bx, by).setFillStyle(coreColor);
+        obj.glow1.setPosition(bx, by).setFillStyle(glowColor).setRadius(displayR * 2);
+        obj.glow2.setPosition(bx, by).setFillStyle(glowColor).setRadius(displayR * 1.2);
+        obj.core.setPosition(bx, by).setFillStyle(coreColor).setRadius(displayR);
       } else {
-        const glow1 = this.add.circle(bx, by, BALL_RADIUS * 2 * COORD_SCALE, glowColor).setAlpha(0.42).setDepth(3);
-        const glow2 = this.add.circle(bx, by, BALL_RADIUS * 1.2 * COORD_SCALE, glowColor).setAlpha(0.82).setDepth(3);
-        const core  = this.add.circle(bx, by, BALL_RADIUS * COORD_SCALE, coreColor).setDepth(3);
+        const glow1 = this.add.circle(bx, by, displayR * 2, glowColor).setAlpha(0.42).setDepth(3);
+        const glow2 = this.add.circle(bx, by, displayR * 1.2, glowColor).setAlpha(0.82).setDepth(3);
+        const core  = this.add.circle(bx, by, displayR, coreColor).setDepth(3);
         this.ballObjects.set(ball.id, { glow1, glow2, core });
       }
     }
@@ -558,6 +612,8 @@ export class GameScene extends Phaser.Scene {
     this.ballObjects.clear();
     this.hazeStates.clear();
     this.prevExpanded.clear();
+    this.ballHazeStates.clear();
+    this.prevBallRadius.clear();
     this.currBallMap.clear();
     this.prevBallMap.clear();
     this.colorCache.clear();

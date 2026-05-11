@@ -1,4 +1,4 @@
-import { ARENA_RADIUS, BALL_RADIUS, PADDLE_THICKNESS, PADDLE_INSET } from './constants.js';
+import { ARENA_RADIUS, PADDLE_THICKNESS, PADDLE_INSET } from './constants.js';
 
 export function normalizeAngle(a) {
   return ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
@@ -28,12 +28,12 @@ export function stepBall(ball, dt) {
 export function stepBallWithCollision(ball, dt, players) {
   const r = Math.sqrt(ball.x * ball.x + ball.y * ball.y);
 
-  if (r + BALL_RADIUS >= ARENA_RADIUS) {
+  if (r + ball.radius >= ARENA_RADIUS) {
     const result = checkWallCollision(ball, players);
     if (result) return result;
   }
 
-  if (r < ARENA_RADIUS - BALL_RADIUS - SUBSTEP_THRESHOLD) {
+  if (r < ARENA_RADIUS - ball.radius - SUBSTEP_THRESHOLD) {
     stepBall(ball, dt);
     return null;
   }
@@ -59,7 +59,7 @@ export function checkWallCollision(ball, players) {
     if (result) return result;
   }
 
-  if (dist + BALL_RADIUS < ARENA_RADIUS) return null;
+  if (dist + ball.radius < ARENA_RADIUS) return null;
 
   // Ball only reaches here if it passed through all paddles (goal or stone wall)
   const radialDot = ball.vx * Math.cos(hitAngle) + ball.vy * Math.sin(hitAngle);
@@ -124,7 +124,7 @@ function checkRectCollision(ball, player) {
 
     // Signed distance: positive = ball is outside the rectangle on this face
     const d = (ball.x - ex) * e.enx + (ball.y - ey) * e.eny;
-    if (d < -BALL_RADIUS || d > BALL_RADIUS) continue;
+    if (d < -ball.radius || d > ball.radius) continue;
 
     const velDot = ball.vx * e.enx + ball.vy * e.eny;
     if (velDot >= 0) continue; // moving away from this face
@@ -140,8 +140,8 @@ function checkRectCollision(ball, player) {
     ball.vy -= 2 * velDot * e.eny;
 
     // Push ball flush to the outside of this face
-    ball.x += e.enx * (BALL_RADIUS - d);
-    ball.y += e.eny * (BALL_RADIUS - d);
+    ball.x += e.enx * (ball.radius - d);
+    ball.y += e.eny * (ball.radius - d);
 
     return { type: 'paddle', playerId: player.id, faceIndex: fi, offset: proj };
   }
@@ -162,7 +162,7 @@ function reflectOffArcRandom(ball, hitAngle, tiltRad) {
 
 function snapInsideArena(ball) {
   const dist = Math.sqrt(ball.x * ball.x + ball.y * ball.y);
-  const max = ARENA_RADIUS - BALL_RADIUS - 2;
+  const max = ARENA_RADIUS - ball.radius - 2;
   if (dist > max) {
     const scale = max / dist;
     ball.x *= scale;
@@ -172,7 +172,6 @@ function snapInsideArena(ball) {
 
 export function resolveBallCollisions(balls) {
   const events = [];
-  const diameter = BALL_RADIUS * 2;
 
   for (let i = 0; i < balls.length; i++) {
     const a = balls[i];
@@ -185,12 +184,16 @@ export function resolveBallCollisions(balls) {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const distSq = dx * dx + dy * dy;
-      if (distSq >= diameter * diameter || distSq === 0) continue;
+      const pairDiam = a.radius + b.radius;
+      if (distSq >= pairDiam * pairDiam || distSq === 0) continue;
 
       const dist = Math.sqrt(distSq);
       const nx = dx / dist;
       const ny = dy / dist;
-      const overlap = diameter - dist;
+      const overlap = pairDiam - dist;
+
+      const aGrown = (a.growthLevel || 0) > 0;
+      const bGrown = (b.growthLevel || 0) > 0;
 
       if (a.stuck) {
         // a immovable — reflect b off a
@@ -206,7 +209,22 @@ export function resolveBallCollisions(balls) {
         a.x -= nx * overlap;
         a.y -= ny * overlap;
         a.speedMod = 1.0;
+      } else if (aGrown && !bGrown) {
+        // grown a immovable — small b reflects off it
+        const dot = b.vx * (-nx) + b.vy * (-ny);
+        if (dot > 0) { b.vx -= 2 * dot * (-nx); b.vy -= 2 * dot * (-ny); }
+        b.x += nx * overlap;
+        b.y += ny * overlap;
+        b.speedMod = 1.0;
+      } else if (bGrown && !aGrown) {
+        // grown b immovable — small a reflects off it
+        const dot = a.vx * nx + a.vy * ny;
+        if (dot > 0) { a.vx -= 2 * dot * nx; a.vy -= 2 * dot * ny; }
+        a.x -= nx * overlap;
+        a.y -= ny * overlap;
+        a.speedMod = 1.0;
       } else {
+        // elastic: both normal or both grown
         const dvx = a.vx - b.vx;
         const dvy = a.vy - b.vy;
         const dot = dvx * nx + dvy * ny;

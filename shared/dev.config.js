@@ -18,7 +18,7 @@ export const DEV_TIMING = {
 
 // Lobby settings defaults when creating a room.
 export const DEV_DEFAULTS = {
-  lives: 10,
+  lives: 100,
   ballCount: 120,
   ballSpeed: 300,
   speedEscalationRate: 0.05,

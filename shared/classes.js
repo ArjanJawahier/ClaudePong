@@ -37,6 +37,18 @@ export const CLASSES = {
     abilityCooldown: 10000,
     curveFactor: 400,
   },
+  green: {
+    id: 'green',
+    name: 'Enlarger',
+    color: '#44ff88',
+    description: 'Grow balls which stun on hit',
+    abilityDuration: 2000,
+    abilityCooldown: 15000,
+    sizeMultiplier: 2.0,
+    maxGrowthLevel: 4,
+    stunPerLevel: 800,
+    hazeDuration: 150,
+  },
 };
 
 export const CLASS_LIST = Object.values(CLASSES);

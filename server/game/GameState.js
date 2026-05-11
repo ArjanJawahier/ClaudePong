@@ -58,6 +58,7 @@ export class GameState {
         abilityActive: false,
         stuckBalls: [],  // [{ballId, faceIndex, offset}] — Blue only
         expanded: false, // Red only
+        stunTimer: 0,
       };
     });
   }
@@ -75,6 +76,8 @@ export class GameState {
       speedMod: 1.0,
       boomerangOwnerId: null,
       boomerangAngle: null,
+      radius: BALL_RADIUS,
+      growthLevel: 0,
     };
   }
 
@@ -117,8 +120,13 @@ export class GameState {
 
   _tickPaddles(dt) {
     const angularSpeed = this.settings.paddleSpeed / ARENA_RADIUS;
+    const dtMs = dt * 1000;
     for (const p of this.players) {
       if (p.eliminated) continue;
+      if (p.stunTimer > 0) {
+        p.stunTimer = Math.max(0, p.stunTimer - dtMs);
+        continue;
+      }
       let delta = 0;
       if (p.input.left) delta += angularSpeed * dt;
       if (p.input.right) delta -= angularSpeed * dt;
@@ -139,6 +147,7 @@ export class GameState {
       else if (p.paddleClass === 'red')    this._tickRed(p, dtMs);
       else if (p.paddleClass === 'purple') this._tickPurple(p, dtMs);
       else if (p.paddleClass === 'orange') this._tickOrange(p, dtMs);
+      else if (p.paddleClass === 'green')  this._tickGreen(p, dtMs);
     }
   }
 
@@ -170,6 +179,18 @@ export class GameState {
       p.abilityActive = false;
       p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
       if (p.stuckBalls.length > 0) this._releaseStuckBalls(p);
+    }
+  }
+
+  _tickGreen(p, dtMs) {
+    const cls = CLASSES.green;
+    if (p.mb1 && (p.abilityActive || p.abilityTimer >= 500)) {
+      p.abilityActive = true;
+      p.abilityTimer = Math.max(0, p.abilityTimer - dtMs);
+      if (p.abilityTimer === 0) p.abilityActive = false;
+    } else {
+      p.abilityActive = false;
+      p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
     }
   }
 
@@ -331,6 +352,24 @@ export class GameState {
           ball.boomerangOwnerId = null;
           ball.boomerangAngle = null;
         }
+        const enlargerHit = hitter && hitter.paddleClass === 'green' && hitter.abilityActive;
+        if (enlargerHit) {
+          const cls = CLASSES.green;
+          if (ball.growthLevel < cls.maxGrowthLevel) {
+            ball.growthLevel++;
+            ball.radius = BALL_RADIUS * Math.pow(cls.sizeMultiplier, ball.growthLevel);
+            this.events.push({ type: 'ballGrown', ballId: ball.id, growthLevel: ball.growthLevel });
+          }
+        } else if (ball.growthLevel > 0) {
+          const stunDuration = ball.growthLevel * CLASSES.green.stunPerLevel;
+          ball.growthLevel = 0;
+          ball.radius = BALL_RADIUS;
+          this.events.push({ type: 'ballShrunk', ballId: ball.id });
+          if (hitter) {
+            hitter.stunTimer = stunDuration;
+            this.events.push({ type: 'stunned', playerId: hitter.id, duration: stunDuration });
+          }
+        }
         this.events.push({ type: 'paddleHit', playerId: result.playerId, ballId: ball.id });
       } else {
         ball.speedMod = 1.0;
@@ -441,6 +480,8 @@ export class GameState {
         stuck: b.stuck,
         stuckPlayerId: b.stuckPlayerId,
         boomerangOwnerId: b.boomerangOwnerId,
+        growthLevel: b.growthLevel,
+        radius: b.radius,
       })),
       players: this.players.map(p => ({
         id: p.id, name: p.name, color: p.color,
@@ -454,6 +495,7 @@ export class GameState {
         abilityTimer: p.abilityTimer,
         abilityCooldown: p.abilityCooldown,
         expanded: p.expanded,
+        stunTimer: p.stunTimer,
       })),
     };
   }
