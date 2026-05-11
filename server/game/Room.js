@@ -93,11 +93,16 @@ export class Room {
     this.game = new GameState(this.settings, playerList);
     this.broadcast('gameStart', { settings: this.settings, players: playerList });
 
+    const INTERVAL = 1000 / TICK_RATE;
     let last = Date.now();
+    let nextTick = Date.now() + INTERVAL;
     let statsWindow = Date.now();
     let statsTicks = 0, statsTotalMs = 0, statsMaxMs = 0;
+    this._tickRunning = true;
 
-    this.tickInterval = setInterval(() => {
+    const tick = () => {
+      if (!this._tickRunning) return;
+
       const now = Date.now();
       const dt = (now - last) / 1000;
       last = now;
@@ -114,7 +119,7 @@ export class Room {
         const elapsed = now - statsWindow;
         const tps = (statsTicks / elapsed * 1000).toFixed(1);
         const avg = (statsTotalMs / statsTicks).toFixed(2);
-        const budget = (1000 / TICK_RATE).toFixed(2);
+        const budget = INTERVAL.toFixed(2);
         console.log(`[${this.id}] ${tps} tps | tick avg ${avg}ms max ${statsMaxMs}ms (budget ${budget}ms) | ${this.players.size} players`);
         statsTicks = 0; statsTotalMs = 0; statsMaxMs = 0; statsWindow = now;
       }
@@ -134,11 +139,17 @@ export class Room {
         this._broadcastTick = 0;
         this.broadcast('state', this.game.snapshot());
       }
-    }, 1000 / TICK_RATE);
+
+      nextTick += INTERVAL;
+      this.tickInterval = setTimeout(tick, Math.max(0, nextTick - Date.now()));
+    };
+
+    this.tickInterval = setTimeout(tick, INTERVAL);
   }
 
   _handleGameOver(event) {
-    clearInterval(this.tickInterval);
+    this._tickRunning = false;
+    clearTimeout(this.tickInterval);
     this.tickInterval = null;
     this._saveStats(event.stats);
     this.broadcast('gameOver', event);
