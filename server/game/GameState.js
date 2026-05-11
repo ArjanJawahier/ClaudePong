@@ -131,7 +131,7 @@ export class GameState {
       if (p.input.left) delta += angularSpeed * dt;
       if (p.input.right) delta -= angularSpeed * dt;
       if (delta !== 0) {
-        const half = p.paddleHalfWidth;
+        const half = p.basePaddleHalfWidth;
         const min = p.goalStart + half;
         const max = p.goalEnd - half;
         p.paddleAngle = Math.max(min, Math.min(max, p.paddleAngle + delta));
