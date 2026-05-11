@@ -13,6 +13,7 @@ export class Room {
     this.tickInterval = null;
     this.disconnectTimers = new Map();
     this.io = null;
+    this._broadcastTick = 0;
   }
 
   setIo(io) { this.io = io; }
@@ -110,7 +111,11 @@ export class Room {
         }
       }
 
-      this.broadcast('state', this.game.snapshot());
+      this._broadcastTick++;
+      if (this._broadcastTick >= 3) {
+        this._broadcastTick = 0;
+        this.broadcast('state', this.game.snapshot());
+      }
     }, 1000 / TICK_RATE);
   }
 

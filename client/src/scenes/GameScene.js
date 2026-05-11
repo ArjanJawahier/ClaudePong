@@ -29,7 +29,6 @@ export class GameScene extends Phaser.Scene {
     this.ballObjects = new Map();
 
     this.lastElimHash = null;
-    this.lastPaddleHash = null;
 
     this.keys = null;
     this.lastInputSent = {};
@@ -40,11 +39,24 @@ export class GameScene extends Phaser.Scene {
     this.hazeStates = new Map();    // playerId → { elapsed, duration, expanding, halfWidth }
     this.prevExpanded = new Map();  // playerId → bool
     this.abilityBar = null;
+
+    // Interpolation state
+    this.currState = null;
+    this.prevState = null;
+    this.currStateTime = 0;
+    this.prevStateTime = 0;
+    this.currBallMap = new Map();
+    this.prevBallMap = new Map();
+    this.colorCache = new Map();  // playerId → colorInt
   }
 
   create() {
     const { width, height } = this.scale;
     this.arenaCenter = { x: width / 2, y: height / 2 };
+
+    for (const p of this.players) {
+      this.colorCache.set(p.id, Phaser.Display.Color.HexStringToColor(p.color || '#ffffff').color);
+    }
 
     const myIndex = this.players.findIndex(p => p.id === this.myId);
     if (myIndex >= 0) {
@@ -129,7 +141,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   _registerSocketEvents() {
-    socket.on('state', (state) => { this.gameState = state; });
+    socket.on('state', (state) => {
+      this.prevState = this.currState;
+      this.prevStateTime = this.currStateTime;
+      this.prevBallMap = this.currBallMap;
+      this.currState = state;
+      this.gameState = state;
+      this.currStateTime = Date.now();
+      this.currBallMap = new Map(state.balls.map(b => [b.id, b]));
+    });
 
     socket.on('events', (events) => {
       for (const e of events) this._handleEvent(e);
@@ -149,6 +169,34 @@ export class GameScene extends Phaser.Scene {
         });
       });
     });
+  }
+
+  _interpolateState(alpha) {
+    if (!this.prevState || alpha >= 1) return this.currState;
+    return {
+      phase: this.currState.phase,
+      countdownValue: this.currState.countdownValue,
+      speedMultiplier: this.currState.speedMultiplier,
+      players: this.currState.players.map((curr, i) => {
+        const prev = this.prevState.players[i];
+        if (!prev || curr.eliminated) return curr;
+        return {
+          ...curr,
+          paddleAngle: prev.paddleAngle + alpha * (curr.paddleAngle - prev.paddleAngle),
+          paddleHalfWidth: prev.paddleHalfWidth + alpha * (curr.paddleHalfWidth - prev.paddleHalfWidth),
+          paddleTilt: prev.paddleTilt + alpha * (curr.paddleTilt - prev.paddleTilt),
+        };
+      }),
+      balls: this.currState.balls.map(curr => {
+        const prev = this.prevBallMap.get(curr.id);
+        if (!prev || curr.stuck) return curr;
+        return {
+          ...curr,
+          x: prev.x + alpha * (curr.x - prev.x),
+          y: prev.y + alpha * (curr.y - prev.y),
+        };
+      }),
+    };
   }
 
   _handleEvent(e) {
@@ -187,11 +235,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(time, delta) {
-    if (this.gameState) {
-      this._updateWalls(this.gameState.players);
-      this._updatePaddles(this.gameState.players);
-      this._updateEffects(this.gameState.players, delta);
-      this._updateBalls(this.gameState.balls, this.gameState.players);
+    if (this.currState) {
+      const elapsed = Date.now() - this.currStateTime;
+      const interval = this.prevStateTime ? (this.currStateTime - this.prevStateTime) : 50;
+      const alpha = Math.min(1, elapsed / interval);
+      const rs = this._interpolateState(alpha);
+      this._updateWalls(rs.players);
+      this._updatePaddles(rs.players);
+      this._updateEffects(rs.players, delta);
+      this._updateBalls(rs.balls, rs.players);
       this._updateAbilityBar();
     }
     this._sendInput();
@@ -235,19 +287,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   _updatePaddles(players) {
-    const hash = players.map(p =>
-      p.eliminated ? 'x' : `${p.paddleAngle.toFixed(3)},${p.paddleTilt.toFixed(3)},${p.paddleHalfWidth.toFixed(4)}`
-    ).join('|');
-    if (hash === this.lastPaddleHash) return;
-    this.lastPaddleHash = hash;
-
     const { x: cx, y: cy } = this.arenaCenter;
     const R = this.rotationOffset;
     this.paddleGfx.clear();
 
     for (const p of players) {
       if (p.eliminated) continue;
-      const pColor = Phaser.Display.Color.HexStringToColor(p.color || '#ffffff').color;
+      const pColor = this.colorCache.get(p.id) || 0xffffff;
       const displayAngle = p.paddleAngle + R;
       const r = ARENA_RADIUS - PADDLE_INSET * COORD_SCALE;
 
@@ -372,8 +418,9 @@ export class GameScene extends Phaser.Scene {
     const cos = Math.cos(this.rotationOffset);
     const sin = Math.sin(this.rotationOffset);
 
+    const activeIds = new Set(balls.map(b => b.id));
     for (const [id, obj] of this.ballObjects) {
-      if (!balls.find(b => b.id === id)) {
+      if (!activeIds.has(id)) {
         obj.glow1.destroy();
         obj.glow2.destroy();
         obj.core.destroy();
@@ -385,15 +432,11 @@ export class GameScene extends Phaser.Scene {
       const bx = cx + (ball.x * cos - ball.y * sin) * COORD_SCALE;
       const by = cy + (ball.x * sin + ball.y * cos) * COORD_SCALE;
 
-      // Stuck ball tint: use the owning player's color
       let glowColor = GLOW_COLOR;
       let coreColor = 0xffffff;
       if (ball.stuck && ball.stuckPlayerId) {
-        const owner = players && players.find(p => p.id === ball.stuckPlayerId);
-        if (owner) {
-          glowColor = Phaser.Display.Color.HexStringToColor(owner.color).color;
-          coreColor = glowColor;
-        }
+        const c = this.colorCache.get(ball.stuckPlayerId);
+        if (c !== undefined) { glowColor = c; coreColor = c; }
       }
 
       if (this.ballObjects.has(ball.id)) {
@@ -512,5 +555,8 @@ export class GameScene extends Phaser.Scene {
     this.ballObjects.clear();
     this.hazeStates.clear();
     this.prevExpanded.clear();
+    this.currBallMap.clear();
+    this.prevBallMap.clear();
+    this.colorCache.clear();
   }
 }

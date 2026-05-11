@@ -3,10 +3,10 @@ export const CLASSES = {
     id: 'blue',
     name: 'Sticky',
     color: '#44aaff',
-    description: 'Catch balls and aim your shot',
+    description: 'Catch balls with MB1 and aim your shot',
     abilityDuration: 5000,
     abilityCooldown: 15000,
-    maxPerFace: 2,
+    maxPerFace: 3,
   },
   purple: {
     id: 'purple',
@@ -25,7 +25,7 @@ export const CLASSES = {
     description: 'Hold MB1 to expand your paddle',
     abilityDuration: 5000,
     abilityCooldown: 15000,
-    sizeMultiplier: 1.5,
+    sizeMultiplier: 2,
     hazeDuration: 100,
   },
 };
