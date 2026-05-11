@@ -461,7 +461,7 @@ export class GameScene extends Phaser.Scene {
 
     const { width, height } = this.scale;
     const cx = width / 2;
-    const barY = height - 22;
+    const barY = height - 60;
     const barW = 200, barH = 8;
     const colorInt = Phaser.Display.Color.HexStringToColor(cls.color).color;
 
