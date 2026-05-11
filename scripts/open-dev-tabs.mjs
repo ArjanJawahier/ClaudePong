@@ -9,5 +9,3 @@ const open = process.platform === 'win32'
 
 await setTimeout(3000);
 open(url);
-await setTimeout(800);
-open(url);
