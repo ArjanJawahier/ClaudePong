@@ -78,6 +78,7 @@ export class GameState {
       boomerangAngle: null,
       radius: BALL_RADIUS,
       growthLevel: 0,
+      wallHitStreak: 0,
     };
   }
 
@@ -336,11 +337,13 @@ export class GameState {
       }
 
       const result = stepBallWithCollision(ball, dt, this.players);
-      if (!result) continue;
+      if (!result) { ball.wallHitStreak = 0; continue; }
 
       if (result.type === 'goal') {
+        ball.wallHitStreak = 0;
         this._handleGoal(ball, result.playerId);
       } else if (result.type === 'paddle') {
+        ball.wallHitStreak = 0;
         ball.speedMod = 1.0;
         const hitter = this.players.find(p => p.id === result.playerId);
         if (hitter && hitter.paddleClass === 'blue' && hitter.abilityActive && hitter.mb1) {
@@ -373,6 +376,13 @@ export class GameState {
         }
         this.events.push({ type: 'paddleHit', playerId: result.playerId, ballId: ball.id });
       } else {
+        ball.wallHitStreak++;
+        if (ball.wallHitStreak >= 3) {
+          ball.active = false;
+          this.events.push({ type: 'ballExplode', ballId: ball.id, x: ball.x, y: ball.y });
+          this.respawnQueue.push({ deadBallId: ball.id, spawnAt: Date.now() + BALL_RESPAWN_DELAY_MS });
+          continue;
+        }
         ball.speedMod = 1.0;
         this.events.push({ type: 'wallHit', playerId: result.playerId, ballId: ball.id });
       }

@@ -26,7 +26,7 @@ export const CLASSES = {
     abilityDuration: 5000,
     abilityCooldown: 15000,
     sizeMultiplier: 2,
-    hazeDuration: 100,
+    hazeDuration: 200,
   },
   orange: {
     id: 'orange',

@@ -210,6 +210,20 @@ export class GameScene extends Phaser.Scene {
       case 'go':             sfxGo(); this._showCountdown('GO!'); break;
       case 'paddleHit':      sfxPaddleHit(); break;
       case 'wallHit':        sfxWallHit(); break;
+      case 'ballExplode': {
+        sfxWallHit();
+        const { x: cx, y: cy } = this.arenaCenter;
+        const cos = Math.cos(this.rotationOffset), sin = Math.sin(this.rotationOffset);
+        const bx = cx + (e.x * cos - e.y * sin) * COORD_SCALE;
+        const by = cy + (e.x * sin + e.y * cos) * COORD_SCALE;
+        const flash = this.add.circle(bx, by, 10, 0xffffff).setAlpha(1).setDepth(5);
+        this.tweens.add({
+          targets: flash, scaleX: 5, scaleY: 5, alpha: 0,
+          duration: 280, ease: 'Expo.easeOut',
+          onComplete: () => flash.destroy(),
+        });
+        break;
+      }
       case 'ballCollision':  sfxPaddleHit(); break;
       case 'goal':           if (e.playerId === this.myId) sfxGoal(); this._onGoal(e.playerId, e.livesLeft); break;
       case 'eliminated':     sfxEliminated(); this._onEliminated(e.playerId); break;
@@ -278,6 +292,8 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // Goal-side walls (goalposts) and back arc for each player
+    const goalOuterR = ARENA_RADIUS + PADDLE_INSET * COORD_SCALE;
     for (const p of players) {
       const pColor = Phaser.Display.Color.HexStringToColor(p.color || '#ffffff').color;
       if (p.eliminated) {
@@ -288,6 +304,17 @@ export class GameScene extends Phaser.Scene {
       this.wallGfx.beginPath();
       this.wallGfx.arc(cx, cy, ARENA_RADIUS, p.goalStart + R, p.goalEnd + R, false);
       this.wallGfx.strokePath();
+
+      // Goalposts: radial lines extending outward from the arena circle
+      if (!p.eliminated) {
+        this.wallGfx.lineStyle(3, STONE_COLOR, 0.8);
+        for (const angle of [p.goalStart + R, p.goalEnd + R]) {
+          this.wallGfx.beginPath();
+          this.wallGfx.moveTo(cx + Math.cos(angle) * ARENA_RADIUS, cy + Math.sin(angle) * ARENA_RADIUS);
+          this.wallGfx.lineTo(cx + Math.cos(angle) * goalOuterR, cy + Math.sin(angle) * goalOuterR);
+          this.wallGfx.strokePath();
+        }
+      }
     }
   }
 

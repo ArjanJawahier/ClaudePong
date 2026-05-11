@@ -61,21 +61,129 @@ export function checkWallCollision(ball, players) {
 
   if (dist + ball.radius < ARENA_RADIUS) return null;
 
+  // Goal corner + side-wall collisions.
+  // Each goal opening has two corner points (at goalStart/goalEnd * ARENA_RADIUS) and two
+  // radial side walls. The corner detection (circle-vs-point) handles the transition zone
+  // where side wall meets outer arc. The side wall detection handles balls that have
+  // crossed the angular boundary into the stone wall zone. Both also reflect the outward
+  // radial component so the ball can't escape through the goal zone after bouncing.
+  for (const player of players) {
+    if (player.eliminated) continue;
+
+    // goalEnd corner
+    const geCx = ARENA_RADIUS * Math.cos(player.goalEnd);
+    const geCy = ARENA_RADIUS * Math.sin(player.goalEnd);
+    const dcGe = Math.sqrt((ball.x - geCx) ** 2 + (ball.y - geCy) ** 2);
+    if (dcGe < ball.radius && dcGe > 0) {
+      const cnx = (ball.x - geCx) / dcGe;
+      const cny = (ball.y - geCy) / dcGe;
+      const vdot = ball.vx * cnx + ball.vy * cny;
+      if (vdot < 0) {
+        ball.vx -= 2 * vdot * cnx;
+        ball.vy -= 2 * vdot * cny;
+        ball.x += cnx * (ball.radius * 2 - dcGe);
+        ball.y += cny * (ball.radius * 2 - dcGe);
+        if (ball.x * Math.sin(player.goalEnd) - ball.y * Math.cos(player.goalEnd) <= 0) {
+          const rdot = ball.vx * Math.cos(hitAngle) + ball.vy * Math.sin(hitAngle);
+          if (rdot > 0) { ball.vx -= 2 * rdot * Math.cos(hitAngle); ball.vy -= 2 * rdot * Math.sin(hitAngle); }
+          const snapR = ARENA_RADIUS - PADDLE_INSET - PADDLE_THICKNESS - ball.radius;
+          const curR = Math.sqrt(ball.x * ball.x + ball.y * ball.y);
+          if (curR > snapR) { ball.x *= snapR / curR; ball.y *= snapR / curR; }
+        }
+        return { type: 'stone', playerId: null };
+      }
+    }
+
+    // goalEnd side wall (stone wall is at angles > goalEnd)
+    const geNx =  Math.sin(player.goalEnd);
+    const geNy = -Math.cos(player.goalEnd);
+    const geD = ball.x * geNx + ball.y * geNy; // >0 in goal zone, <0 in stone wall zone
+    if (Math.abs(geD) < ball.radius && dist >= ARENA_RADIUS - ball.radius) {
+      const vdot = ball.vx * geNx + ball.vy * geNy;
+      if (vdot < 0) {
+        ball.vx -= 2 * vdot * geNx;
+        ball.vy -= 2 * vdot * geNy;
+        if (geD < 0) {
+          const rdot = ball.vx * Math.cos(hitAngle) + ball.vy * Math.sin(hitAngle);
+          if (rdot > 0) { ball.vx -= 2 * rdot * Math.cos(hitAngle); ball.vy -= 2 * rdot * Math.sin(hitAngle); }
+        }
+        if (geD > 0) {
+          ball.x += (ball.radius * 2 - geD) * geNx;
+          ball.y += (ball.radius * 2 - geD) * geNy;
+        } else {
+          ball.x -= geD * geNx;
+          ball.y -= geD * geNy;
+        }
+        return { type: 'stone', playerId: null };
+      }
+    }
+
+    // goalStart corner
+    const gsCx = ARENA_RADIUS * Math.cos(player.goalStart);
+    const gsCy = ARENA_RADIUS * Math.sin(player.goalStart);
+    const dcGs = Math.sqrt((ball.x - gsCx) ** 2 + (ball.y - gsCy) ** 2);
+    if (dcGs < ball.radius && dcGs > 0) {
+      const cnx = (ball.x - gsCx) / dcGs;
+      const cny = (ball.y - gsCy) / dcGs;
+      const vdot = ball.vx * cnx + ball.vy * cny;
+      if (vdot < 0) {
+        ball.vx -= 2 * vdot * cnx;
+        ball.vy -= 2 * vdot * cny;
+        ball.x += cnx * (ball.radius * 2 - dcGs);
+        ball.y += cny * (ball.radius * 2 - dcGs);
+        if (ball.x * (-Math.sin(player.goalStart)) + ball.y * Math.cos(player.goalStart) <= 0) {
+          const rdot = ball.vx * Math.cos(hitAngle) + ball.vy * Math.sin(hitAngle);
+          if (rdot > 0) { ball.vx -= 2 * rdot * Math.cos(hitAngle); ball.vy -= 2 * rdot * Math.sin(hitAngle); }
+          const snapR = ARENA_RADIUS - PADDLE_INSET - PADDLE_THICKNESS - ball.radius;
+          const curR = Math.sqrt(ball.x * ball.x + ball.y * ball.y);
+          if (curR > snapR) { ball.x *= snapR / curR; ball.y *= snapR / curR; }
+        }
+        return { type: 'stone', playerId: null };
+      }
+    }
+
+    // goalStart side wall (stone wall is at angles < goalStart)
+    const gsNx = -Math.sin(player.goalStart);
+    const gsNy =  Math.cos(player.goalStart);
+    const gsD = ball.x * gsNx + ball.y * gsNy; // >0 in goal zone, <0 in stone wall zone
+    if (Math.abs(gsD) < ball.radius && dist >= ARENA_RADIUS - ball.radius) {
+      const vdot = ball.vx * gsNx + ball.vy * gsNy;
+      if (vdot < 0) {
+        ball.vx -= 2 * vdot * gsNx;
+        ball.vy -= 2 * vdot * gsNy;
+        if (gsD <= 0) {
+          const rdot = ball.vx * Math.cos(hitAngle) + ball.vy * Math.sin(hitAngle);
+          if (rdot > 0) { ball.vx -= 2 * rdot * Math.cos(hitAngle); ball.vy -= 2 * rdot * Math.sin(hitAngle); }
+        }
+        if (gsD > 0) {
+          ball.x += (ball.radius * 2 - gsD) * gsNx;
+          ball.y += (ball.radius * 2 - gsD) * gsNy;
+        } else {
+          ball.x -= gsD * gsNx;
+          ball.y -= gsD * gsNy;
+        }
+        return { type: 'stone', playerId: null };
+      }
+    }
+  }
+
   // Ball only reaches here if it passed through all paddles (goal or stone wall)
   const radialDot = ball.vx * Math.cos(hitAngle) + ball.vy * Math.sin(hitAngle);
   if (radialDot <= 0) {
-    snapInsideArena(ball);
+    // Ball already moving inward or tangentially — no snap, let physics carry it in.
+    // Snapping here would teleport balls that just bounced off a side wall back into
+    // the arena before they've had a chance to travel naturally.
     return null;
   }
 
   for (const player of players) {
-    if (!angleInSegment(normAngle, player.goalStart, player.goalEnd)) continue;
-
     if (player.eliminated) {
       reflectOffArcRandom(ball, hitAngle, 0);
       snapInsideArena(ball);
       return { type: 'stone', playerId: player.id };
     }
+
+    if (!angleInSegment(normAngle, player.goalStart, player.goalEnd)) continue;
 
     // Goal only when ball has traveled past the paddle back face
     const goalDepth = player.paddleHalfWidth * ARENA_RADIUS + PADDLE_THICKNESS / 2;
