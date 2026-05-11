@@ -2,7 +2,7 @@ import { stepBallWithCollision, resolveBallCollisions } from './Physics.js';
 import {
   ARENA_RADIUS, BALL_RADIUS, BALL_RESPAWN_DELAY_MS,
   BALL_STAGGER_DELAY_MS, COUNTDOWN_SECONDS, SPEED_TICK_INTERVAL_MS,
-  DEFAULTS, GOAL_HALF_ANGLE, PADDLE_INSET, PADDLE_THICKNESS,
+  DEFAULTS, PADDLE_INSET, PADDLE_THICKNESS,
 } from './constants.js';
 import { CLASSES } from '../../shared/classes.js';
 
@@ -26,10 +26,13 @@ export class GameState {
       eliminationOrder: [],
     };
 
+    const arenaSlots = Math.max(playerList.length, Math.min(16, this.settings.arenaSlots || 16));
+    const goalHalfAngle = Math.PI / arenaSlots;
+
     this.players = playerList.map((p, i) => {
       const goalCenter = i * (Math.PI * 2 / playerList.length);
-      const goalStart = goalCenter - GOAL_HALF_ANGLE;
-      const goalEnd = goalCenter + GOAL_HALF_ANGLE;
+      const goalStart = goalCenter - goalHalfAngle;
+      const goalEnd = goalCenter + goalHalfAngle;
       const basePaddleHalfWidth = (this.settings.paddleWidth / ARENA_RADIUS) / 2;
       this.stats.goalsByPlayer[p.id] = 0;
       const cls = CLASSES[p.paddleClass] || CLASSES.blue;

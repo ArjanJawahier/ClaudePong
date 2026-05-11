@@ -1,4 +1,4 @@
-export { ARENA_RADIUS, BALL_RADIUS, PADDLE_THICKNESS, PADDLE_INSET } from '../../shared/constants.js';
+export { ARENA_RADIUS, BALL_RADIUS, PADDLE_THICKNESS, PADDLE_INSET, LIMITS } from '../../shared/constants.js';
 import { DEV_TIMING, DEV_DEFAULTS } from '../../shared/dev.config.js';
 
 const isDev = process.env.NODE_ENV !== 'production';
@@ -20,17 +20,8 @@ const _prodDefaults = {
   paddleWidth: 40,
   paddleSpeed: 300,
   maxPaddleTilt: 60,
+  arenaSlots: 16,
 };
 
 export const DEFAULTS = isDev ? { ..._prodDefaults, ...DEV_DEFAULTS } : _prodDefaults;
 
-export const LIMITS = {
-  lives:               [1, 20],
-  ballCount:           [1, 10],
-  ballSpeed:           [100, 5000],
-  speedEscalationRate: [0, 0.5],
-  speedEscalationCap:  [1, 5],
-  paddleWidth:         [20, 200],
-  paddleSpeed:         [50, 500],
-  maxPaddleTilt:       [0, 90],
-};

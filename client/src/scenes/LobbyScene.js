@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { socket } from '../socket.js';
 import { CLASS_LIST } from '@shared/classes.js';
+import { LIMITS } from '@shared/constants.js';
 
 export class LobbyScene extends Phaser.Scene {
   constructor() { super('LobbyScene'); }
@@ -152,15 +153,18 @@ export class LobbyScene extends Phaser.Scene {
     const panelX = 420;
     this.add.text(panelX, 98, 'SETTINGS', { fontSize: '14px', fill: '#446666', fontFamily: 'monospace' });
 
+    const L = LIMITS;
+    const arr = ([min, max]) => ({ min, max });
     const fields = [
-      { key: 'lives', label: 'Lives', min: 1, max: 10, step: 1 },
-      { key: 'ballCount', label: 'Balls', min: 1, max: 5, step: 1 },
-      { key: 'ballSpeed', label: 'Ball Speed', min: 100, max: 800, step: 50 },
-      { key: 'speedEscalationRate', label: 'Speed Rate', min: 0, max: 0.2, step: 0.01 },
-      { key: 'speedEscalationCap', label: 'Speed Cap', min: 1, max: 4, step: 0.5 },
-      { key: 'paddleWidth', label: 'Paddle Width', min: 20, max: 120, step: 10 },
-      { key: 'paddleSpeed', label: 'Paddle Speed', min: 40, max: 400, step: 20 },
-      { key: 'maxPaddleTilt', label: 'Max Tilt °', min: 0, max: 60, step: 5 },
+      { key: 'arenaSlots',          label: 'Arena Slots', ...arr(L.arenaSlots),          step: 1,    dynamicMin: () => this.players.length + 1 },
+      { key: 'lives',               label: 'Lives',       ...arr(L.lives),               step: 1    },
+      { key: 'ballCount',           label: 'Balls',       ...arr(L.ballCount),           step: 1    },
+      { key: 'ballSpeed',           label: 'Ball Speed',  ...arr(L.ballSpeed),           step: 50   },
+      { key: 'speedEscalationRate', label: 'Speed Rate',  ...arr(L.speedEscalationRate), step: 0.01 },
+      { key: 'speedEscalationCap',  label: 'Speed Cap',   ...arr(L.speedEscalationCap),  step: 0.5  },
+      { key: 'paddleWidth',         label: 'Paddle Width',...arr(L.paddleWidth),          step: 10   },
+      { key: 'paddleSpeed',         label: 'Paddle Speed',...arr(L.paddleSpeed),          step: 20   },
+      { key: 'maxPaddleTilt',       label: 'Max Tilt °',  ...arr(L.maxPaddleTilt),       step: 5    },
     ];
 
     fields.forEach((f, i) => {
@@ -177,9 +181,10 @@ export class LobbyScene extends Phaser.Scene {
         .setInteractive();
 
       const update = (dir) => {
+        const effectiveMin = f.dynamicMin ? f.dynamicMin() : f.min;
         let v = (this.settings[f.key] ?? 0) + dir * f.step;
         v = Math.round(v / f.step) * f.step;
-        v = Math.max(f.min, Math.min(f.max, v));
+        v = Math.max(effectiveMin, Math.min(f.max, v));
         this.settings[f.key] = v;
         valText.setText(this._fmt(v));
         socket.emit('updateSettings', { [f.key]: v });
