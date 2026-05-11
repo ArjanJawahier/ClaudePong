@@ -173,6 +173,7 @@ export class GameState {
         if (p.abilityTimer === 0) p.abilityActive = false;
       } else {
         p.abilityActive = false;
+        p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
       }
       this._updateStuckBallPositions(p);
     } else {
@@ -221,7 +222,7 @@ export class GameState {
         p.expanded = false;
         p.paddleHalfWidth = p.basePaddleHalfWidth;
       }
-      if (!p.mb1) p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
+      p.abilityTimer = Math.min(cls.abilityDuration, p.abilityTimer + dtMs * 0.5);
     }
   }
 
